@@ -1,16 +1,30 @@
 import { Button, Dialog, FormField, Icon, IconButton } from '@components';
 import { BUTTON_VARIANT, DIALOG_SIZE, FIELD_CONTROL_CLASSES, ICON_BUTTON_VARIANT } from '@constants';
-import type { TimeSegmentInput, TimeShortcut } from '@app-types';
+import type { TimeSegmentInput, TimeShortcut, WorkDayKind } from '@app-types';
 import { cn, formatIsoDateFr } from '@utils';
 
 import { formatMinutes } from './work.utils';
 
 export type DayLaneDraft = {
+  dayKind: WorkDayKind;
   segments: TimeSegmentInput[];
   pauseMinutes: number;
+  /** Durée optionnelle (récup), en minutes. */
+  durationMinutes: number | null;
   notes: string;
   existingId: string | null;
 };
+
+const DAY_KIND_OPTIONS: Array<{ value: WorkDayKind; label: string }> = [
+  { value: 'worked', label: 'Travail' },
+  { value: 'cp', label: 'CP' },
+  { value: 'recup', label: 'Récup' },
+  { value: 'ferie', label: 'Férié' },
+];
+
+export function clearsSegments(kind: WorkDayKind): boolean {
+  return kind === 'cp' || kind === 'recup';
+}
 
 type WorkDayDialogProps = {
   isOpen: boolean;
@@ -21,6 +35,7 @@ type WorkDayDialogProps = {
   shortcuts: TimeShortcut[];
   timeTrackingEnabled: boolean;
   busy?: boolean;
+  isPublicHoliday?: boolean;
   /** Navigation jour précédent / suivant (ex. pointage depuis l’accueil). */
   onPrevDay?: () => void;
   onNextDay?: () => void;
@@ -48,6 +63,85 @@ function segmentSpanMinutes(segments: TimeSegmentInput[], pauseMinutes: number):
   return Math.max(0, gross - pauseMinutes);
 }
 
+function laneMinutes(draft: DayLaneDraft): number {
+  if (draft.dayKind === 'cp') return 0;
+  if (draft.dayKind === 'recup') return Math.max(0, draft.durationMinutes ?? 0);
+  if (draft.dayKind === 'ferie' && draft.segments.length === 0) return 0;
+  return segmentSpanMinutes(draft.segments, draft.pauseMinutes);
+}
+
+function hoursInputValue(minutes: number | null): string {
+  if (minutes == null || minutes <= 0) return '';
+  const hours = minutes / 60;
+  return Number.isInteger(hours) ? String(hours) : hours.toFixed(2).replace(/\.?0+$/, '').replace('.', ',');
+}
+
+function parseHoursToMinutes(raw: string): number | null {
+  const normalized = raw.trim().replace(',', '.');
+  if (!normalized) return null;
+  const value = Number(normalized);
+  if (!Number.isFinite(value) || value < 0) return null;
+  return Math.round(value * 60);
+}
+
+function applyDayKind(draft: DayLaneDraft, dayKind: WorkDayKind): DayLaneDraft {
+  if (dayKind === 'cp') {
+    return { ...draft, dayKind, segments: [], pauseMinutes: 0, durationMinutes: null };
+  }
+  if (dayKind === 'recup') {
+    return { ...draft, dayKind, segments: [], pauseMinutes: 0, durationMinutes: draft.durationMinutes };
+  }
+  if (dayKind === 'ferie' && draft.segments.length === 0 && !clearsSegments(draft.dayKind)) {
+    return { ...draft, dayKind, durationMinutes: null };
+  }
+  if (dayKind === 'worked' && draft.segments.length === 0) {
+    return {
+      ...draft,
+      dayKind,
+      durationMinutes: null,
+      segments: [emptySegment(), { start: '13:30', end: '18:00' }],
+      pauseMinutes: draft.pauseMinutes || 30,
+    };
+  }
+  return { ...draft, dayKind, durationMinutes: null };
+}
+
+function DayKindPicker({
+  value,
+  onChange,
+  idPrefix,
+}: {
+  value: WorkDayKind;
+  onChange: (kind: WorkDayKind) => void;
+  idPrefix: string;
+}) {
+  return (
+    <div
+      className="inline-flex flex-wrap rounded-control border border-border-subtle bg-card p-0.5"
+      role="group"
+      aria-label="Type de journée"
+    >
+      {DAY_KIND_OPTIONS.map((option) => (
+        <button
+          key={option.value}
+          id={`${idPrefix}-kind-${option.value}`}
+          type="button"
+          className={cn(
+            'rounded-[calc(var(--radius-control)-2px)] px-2 py-1 text-[11px] font-medium transition',
+            value === option.value
+              ? 'bg-accent text-white shadow-sm'
+              : 'text-fg-secondary hover:bg-subtle hover:text-fg-primary',
+          )}
+          aria-pressed={value === option.value}
+          onClick={() => onChange(option.value)}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function LaneEditor({
   draft,
   onChange,
@@ -61,117 +155,186 @@ function LaneEditor({
   showShortcuts: boolean;
   idPrefix: string;
 }) {
-  const segments = draft.segments.length > 0 ? draft.segments : [emptySegment()];
+  const blocked = clearsSegments(draft.dayKind);
+  const segments = draft.segments.length > 0 ? draft.segments : blocked ? [] : [emptySegment()];
 
   return (
     <div className="flex flex-col gap-3">
-      {showShortcuts && shortcuts.length > 0 ? (
-        <div className="flex flex-wrap gap-1.5">
-          {shortcuts.map((shortcut) => (
-            <button
-              key={shortcut.id}
-              type="button"
-              onClick={() =>
-                onChange({
-                  ...draft,
-                  segments: shortcut.segments.map((s) => ({ ...s })),
-                  pauseMinutes: shortcut.pauseMinutes,
-                })
-              }
-              className="inline-flex cursor-pointer items-center gap-1 rounded-control border border-border-subtle bg-subtle px-2.5 py-1.5 text-control text-fg-secondary transition hover:border-accent hover:bg-accent-tint hover:text-accent-press"
-            >
-              <Icon name="bolt" className="text-icon-sm" />
-              {shortcut.label}
-            </button>
-          ))}
-        </div>
-      ) : null}
+      <DayKindPicker
+        value={draft.dayKind}
+        idPrefix={idPrefix}
+        onChange={(dayKind) => onChange(applyDayKind(draft, dayKind))}
+      />
 
-      <div className="flex flex-col gap-2 rounded-control border border-border-subtle bg-page p-3 dark:bg-elevated">
-        {segments.map((segment, index) => (
-          <div key={index} className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto_1fr_auto] sm:items-end">
-            <FormField label={index === 0 ? 'Début' : undefined} htmlFor={`${idPrefix}-start-${index}`}>
+      {blocked ? (
+        <div className="flex flex-col gap-3 rounded-control border border-border-subtle bg-subtle/60 px-3 py-3">
+          <p className="text-control text-fg-secondary">
+            {draft.dayKind === 'cp'
+              ? 'Congés payés — pas d’horaires à saisir. Compté comme une journée type pour l’estimation.'
+              : 'Récupération — saisis une durée optionnelle (sinon journée type pour l’estimation). Affichée dans le TOTAL du PDF.'}
+          </p>
+          {draft.dayKind === 'recup' ? (
+            <FormField label="Durée (heures, optionnel)" htmlFor={`${idPrefix}-duration`}>
               <input
-                id={`${idPrefix}-start-${index}`}
-                type="time"
+                id={`${idPrefix}-duration`}
+                type="text"
+                inputMode="decimal"
                 className={FIELD_CONTROL_CLASSES}
-                value={segment.start}
+                placeholder="ex. 7 ou 3,5"
+                value={hoursInputValue(draft.durationMinutes)}
                 onChange={(e) =>
                   onChange({
                     ...draft,
-                    segments: segments.map((s, i) => (i === index ? { ...s, start: e.target.value } : s)),
+                    durationMinutes: parseHoursToMinutes(e.target.value),
                   })
                 }
               />
             </FormField>
-            <span className="hidden text-fg-muted sm:mb-2.5 sm:inline">→</span>
-            <FormField label={index === 0 ? 'Fin' : undefined} htmlFor={`${idPrefix}-end-${index}`}>
-              <input
-                id={`${idPrefix}-end-${index}`}
-                type="time"
-                className={FIELD_CONTROL_CLASSES}
-                value={segment.end}
-                onChange={(e) =>
-                  onChange({
-                    ...draft,
-                    segments: segments.map((s, i) => (i === index ? { ...s, end: e.target.value } : s)),
-                  })
-                }
-              />
-            </FormField>
-            <IconButton
-              variant={ICON_BUTTON_VARIANT.ghost}
-              icon="close"
-              aria-label="Retirer le créneau"
-              className="justify-self-end sm:mb-0.5 sm:justify-self-auto"
-              disabled={segments.length <= 1}
-              onClick={() =>
-                onChange({
-                  ...draft,
-                  segments: segments.filter((_, i) => i !== index),
-                })
-              }
+          ) : null}
+          <FormField label="Notes" htmlFor={`${idPrefix}-notes-abs`}>
+            <input
+              id={`${idPrefix}-notes-abs`}
+              className={FIELD_CONTROL_CLASSES}
+              value={draft.notes}
+              onChange={(e) => onChange({ ...draft, notes: e.target.value })}
+              placeholder="Optionnel"
             />
+          </FormField>
+          {draft.dayKind === 'recup' && (draft.durationMinutes ?? 0) > 0 ? (
+            <p className="text-control tabular-nums text-fg-secondary">
+              Total :{' '}
+              <strong className="text-fg-primary">{formatMinutes(draft.durationMinutes ?? 0)}</strong>
+            </p>
+          ) : null}
+        </div>
+      ) : (
+        <>
+          {draft.dayKind === 'ferie' ? (
+            <p className="text-[11px] text-fg-muted">
+              Férié : laissez vide pour une journée non travaillée, ou saisissez des heures si vous avez travaillé.
+            </p>
+          ) : null}
+
+          {showShortcuts && shortcuts.length > 0 ? (
+            <div className="flex flex-wrap gap-1.5">
+              {shortcuts.map((shortcut) => (
+                <button
+                  key={shortcut.id}
+                  type="button"
+                  onClick={() =>
+                    onChange({
+                      ...draft,
+                      dayKind: draft.dayKind === 'ferie' ? 'ferie' : 'worked',
+                      segments: shortcut.segments.map((s) => ({ ...s })),
+                      pauseMinutes: shortcut.pauseMinutes,
+                    })
+                  }
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-control border border-border-subtle bg-subtle px-2.5 py-1.5 text-control text-fg-secondary transition hover:border-accent hover:bg-accent-tint hover:text-accent-press"
+                >
+                  <Icon name="bolt" className="text-icon-sm" />
+                  {shortcut.label}
+                </button>
+              ))}
+            </div>
+          ) : null}
+
+          <div className="flex flex-col gap-2 rounded-control border border-border-subtle bg-page p-3 dark:bg-elevated">
+            {segments.length === 0 ? (
+              <p className="text-control text-fg-muted">Aucun créneau — journée fériée non travaillée.</p>
+            ) : (
+              segments.map((segment, index) => (
+                <div key={index} className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto_1fr_auto] sm:items-end">
+                  <FormField label={index === 0 ? 'Début' : undefined} htmlFor={`${idPrefix}-start-${index}`}>
+                    <input
+                      id={`${idPrefix}-start-${index}`}
+                      type="time"
+                      className={FIELD_CONTROL_CLASSES}
+                      value={segment.start}
+                      onChange={(e) =>
+                        onChange({
+                          ...draft,
+                          segments: segments.map((s, i) => (i === index ? { ...s, start: e.target.value } : s)),
+                        })
+                      }
+                    />
+                  </FormField>
+                  <span className="hidden text-fg-muted sm:mb-2.5 sm:inline">→</span>
+                  <FormField label={index === 0 ? 'Fin' : undefined} htmlFor={`${idPrefix}-end-${index}`}>
+                    <input
+                      id={`${idPrefix}-end-${index}`}
+                      type="time"
+                      className={FIELD_CONTROL_CLASSES}
+                      value={segment.end}
+                      onChange={(e) =>
+                        onChange({
+                          ...draft,
+                          segments: segments.map((s, i) => (i === index ? { ...s, end: e.target.value } : s)),
+                        })
+                      }
+                    />
+                  </FormField>
+                  <IconButton
+                    variant={ICON_BUTTON_VARIANT.ghost}
+                    icon="close"
+                    aria-label="Retirer le créneau"
+                    className="justify-self-end sm:mb-0.5 sm:justify-self-auto"
+                    disabled={segments.length <= 1 && draft.dayKind !== 'ferie'}
+                    onClick={() =>
+                      onChange({
+                        ...draft,
+                        segments: segments.filter((_, i) => i !== index),
+                      })
+                    }
+                  />
+                </div>
+              ))
+            )}
+            <Button
+              type="button"
+              variant={BUTTON_VARIANT.ghost}
+              fullWidth={false}
+              className="h-9 w-auto self-start px-2"
+              onClick={() =>
+                onChange({
+                  ...draft,
+                  segments: [...segments, emptySegment()],
+                })
+              }
+            >
+              <Icon name="add" className="text-icon-sm" />
+              Créneau
+            </Button>
           </div>
-        ))}
-        <Button
-          type="button"
-          variant={BUTTON_VARIANT.ghost}
-          fullWidth={false}
-          className="h-9 w-auto self-start px-2"
-          onClick={() => onChange({ ...draft, segments: [...segments, emptySegment()] })}
-        >
-          <Icon name="add" className="text-icon-sm" />
-          Créneau
-        </Button>
-      </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-[7.5rem_minmax(0,1fr)]">
-        <FormField label="Pause (min)" htmlFor={`${idPrefix}-pause`}>
-          <input
-            id={`${idPrefix}-pause`}
-            type="number"
-            min={0}
-            className={FIELD_CONTROL_CLASSES}
-            value={draft.pauseMinutes}
-            onChange={(e) => onChange({ ...draft, pauseMinutes: Number(e.target.value) || 0 })}
-          />
-        </FormField>
-        <FormField label="Notes" htmlFor={`${idPrefix}-notes`}>
-          <input
-            id={`${idPrefix}-notes`}
-            className={FIELD_CONTROL_CLASSES}
-            value={draft.notes}
-            onChange={(e) => onChange({ ...draft, notes: e.target.value })}
-            placeholder="Optionnel"
-          />
-        </FormField>
-      </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[7.5rem_minmax(0,1fr)]">
+            <FormField label="Pause (min)" htmlFor={`${idPrefix}-pause`}>
+              <input
+                id={`${idPrefix}-pause`}
+                type="number"
+                min={0}
+                className={FIELD_CONTROL_CLASSES}
+                value={draft.pauseMinutes}
+                onChange={(e) => onChange({ ...draft, pauseMinutes: Number(e.target.value) || 0 })}
+              />
+            </FormField>
+            <FormField label="Notes" htmlFor={`${idPrefix}-notes`}>
+              <input
+                id={`${idPrefix}-notes`}
+                className={FIELD_CONTROL_CLASSES}
+                value={draft.notes}
+                onChange={(e) => onChange({ ...draft, notes: e.target.value })}
+                placeholder="Optionnel"
+              />
+            </FormField>
+          </div>
+        </>
+      )}
 
-      <p className="text-control tabular-nums text-fg-secondary">
-        Total :{' '}
-        <strong className="text-fg-primary">{formatMinutes(segmentSpanMinutes(segments, draft.pauseMinutes))}</strong>
-      </p>
+      {!blocked ? (
+        <p className="text-control tabular-nums text-fg-secondary">
+          Total : <strong className="text-fg-primary">{formatMinutes(laneMinutes(draft))}</strong>
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -193,13 +356,20 @@ function LaneColumn({
   busy: boolean;
   onDelete?: () => void;
 }) {
+  const kindLabel =
+    DAY_KIND_OPTIONS.find((o) => o.value === draft.dayKind)?.label ?? draft.dayKind;
+
   return (
     <section className="flex min-w-0 flex-col gap-3">
       <div className="flex items-end justify-between gap-2">
         <div>
           <p className="text-[11px] font-medium tracking-wide text-fg-muted uppercase">{title}</p>
           <p className="text-title font-semibold tabular-nums">
-            {formatMinutes(segmentSpanMinutes(draft.segments, draft.pauseMinutes))}
+            {draft.dayKind === 'cp' ||
+            (draft.dayKind === 'recup' && !(draft.durationMinutes && draft.durationMinutes > 0)) ||
+            (draft.dayKind === 'ferie' && draft.segments.length === 0)
+              ? kindLabel
+              : formatMinutes(laneMinutes(draft))}
           </p>
         </div>
         {onDelete ? (
@@ -229,6 +399,7 @@ export function WorkDayDialog({
   shortcuts,
   timeTrackingEnabled,
   busy = false,
+  isPublicHoliday = false,
   onPrevDay,
   onNextDay,
   onChangePlanned,
@@ -237,7 +408,8 @@ export function WorkDayDialog({
   onSave,
   onDelete,
 }: WorkDayDialogProps) {
-  const canCopyPlanned = timeTrackingEnabled && planned.segments.length > 0;
+  const canCopyPlanned =
+    timeTrackingEnabled && (planned.segments.length > 0 || clearsSegments(planned.dayKind) || planned.dayKind === 'ferie');
   const canNavigate = Boolean(onPrevDay || onNextDay);
 
   return (
@@ -260,6 +432,11 @@ export function WorkDayDialog({
             />
             <p className="min-w-0 flex-1 text-center text-control font-medium text-fg-primary sm:px-2">
               {formatIsoDateFr(workDate, { weekday: 'long' })}
+              {isPublicHoliday ? (
+                <span className="ms-2 inline-flex rounded-control bg-warning/15 px-1.5 py-0.5 text-[10px] font-semibold text-warning-strong">
+                  Férié
+                </span>
+              ) : null}
             </p>
             <IconButton
               variant={ICON_BUTTON_VARIANT.ghost}
@@ -270,7 +447,14 @@ export function WorkDayDialog({
             />
           </div>
         ) : (
-          <p className="text-control text-fg-muted">{formatIsoDateFr(workDate, { weekday: 'long' })}</p>
+          <p className="text-control text-fg-muted">
+            {formatIsoDateFr(workDate, { weekday: 'long' })}
+            {isPublicHoliday ? (
+              <span className="ms-2 inline-flex rounded-control bg-warning/15 px-1.5 py-0.5 text-[10px] font-semibold text-warning-strong">
+                Férié
+              </span>
+            ) : null}
+          </p>
         )}
 
         <div className={cn('grid items-start gap-6', timeTrackingEnabled && 'lg:grid-cols-2')}>

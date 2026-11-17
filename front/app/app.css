@@ -210,6 +210,24 @@
   --focus-ring: 0 0 0 3px rgb(101 163 13 / 20%);
 }
 
+[data-accent='sport'] {
+  --bg-page: #fff7f4;
+  --bg-subtle: #fde8e0;
+  --border-subtle: #f8ddd3;
+  --accent: #e11d48;
+  --accent-hover: #f43f5e;
+  --accent-press: #be123c;
+  --brand: #9f1239;
+  --brand-hover: #be123c;
+  --deep: #4c0519;
+  --slate: #ffe4e6;
+  --accent-tint: #ffe4e6;
+  --accent-subtle: rgb(225 29 72 / 12%);
+  --accent-outline: rgb(225 29 72 / 40%);
+  --accent-ghost: rgb(225 29 72 / 10%);
+  --focus-ring: 0 0 0 3px rgb(225 29 72 / 20%);
+}
+
 [data-accent='categories'] {
   --bg-page: #f6f4f8;
   --bg-subtle: #e8e3ef;
@@ -286,6 +304,18 @@ html.dark[data-accent='work'] {
   --accent-outline: rgb(163 230 53 / 40%);
   --accent-ghost: rgb(163 230 53 / 12%);
   --focus-ring: 0 0 0 3px rgb(163 230 53 / 25%);
+}
+
+html.dark[data-accent='sport'] {
+  --accent: #fb7185;
+  --accent-hover: #fda4af;
+  --accent-press: #f43f5e;
+  --brand: #fecdd3;
+  --accent-tint: rgb(251 113 133 / 16%);
+  --accent-subtle: rgb(251 113 133 / 14%);
+  --accent-outline: rgb(251 113 133 / 40%);
+  --accent-ghost: rgb(251 113 133 / 12%);
+  --focus-ring: 0 0 0 3px rgb(251 113 133 / 25%);
 }
 
 html.dark[data-accent='categories'] {

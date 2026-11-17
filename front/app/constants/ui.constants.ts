@@ -154,7 +154,7 @@ export const NAV_ITEM_VARIANT_CLASSES: Record<
 
 export const NAV_CONTAINER_CLASSES: Record<(typeof NAV_ITEM_VARIANT)[keyof typeof NAV_ITEM_VARIANT], string> = {
   rail: 'hidden shrink-0 flex-col gap-1 overflow-y-auto px-2 py-5 md:flex md:w-24',
-  tab: 'fixed inset-x-0 bottom-0 z-30 grid h-[var(--app-tab-nav-block-size)] grid-cols-3 items-end bg-page px-1 pb-[calc(0.25rem+env(safe-area-inset-bottom,0px))] md:hidden',
+  tab: 'fixed inset-x-0 bottom-0 z-30 grid h-[var(--app-tab-nav-block-size)] grid-cols-4 items-end bg-page px-1 pb-[calc(0.25rem+env(safe-area-inset-bottom,0px))] md:hidden',
 };
 
 export const NAV_ITEM_ACTIVE = 'text-accent-press dark:text-accent';

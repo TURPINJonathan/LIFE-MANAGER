@@ -45,6 +45,24 @@ export type {
   UserTheme,
 } from './ui.types';
 export type {
+  MuscleGroup,
+  ProgressPhotoPose,
+  RunType,
+  SportBodyLog,
+  SportDashboard,
+  SportExercise,
+  SportProfile,
+  SportProgressPhoto,
+  SportRoutine,
+  SportRoutineExercise,
+  SportRoutineKind,
+  SportRun,
+  SportSet,
+  SportWorkout,
+  SportWorkoutExercise,
+} from './sport.types';
+export { MUSCLE_GROUPS, PROGRESS_PHOTO_POSES, RUN_TYPES, SPORT_ROUTINE_KINDS } from './sport.types';
+export type {
   ContractType,
   ContributionSuggestion,
   JobStatus,
@@ -59,6 +77,7 @@ export type {
   WorkDashboardJobRow,
   WorkDashboardTimelinePoint,
   WorkDashboardWorker,
+  WorkDayKind,
   WorkDocument,
   WorkDocumentKind,
   WorkJob,

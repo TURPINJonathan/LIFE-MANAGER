@@ -9,6 +9,7 @@ use App\Module\Work\Domain\Entity\Job;
 use App\Module\Work\Domain\Entity\TimeEntry;
 use App\Module\Work\Domain\Entity\TimeSegment;
 use App\Module\Work\Domain\Entity\TimeShortcut;
+use App\Module\Work\Domain\Enum\WorkDayKind;
 use App\Module\Work\Exception\InvalidWorkException;
 use App\Module\Work\Exception\TimeEntryNotFoundException;
 use App\Module\Work\Exception\TimeShortcutNotFoundException;
@@ -28,6 +29,7 @@ final class TimeTrackingManager
         private readonly WorkTimeCalculator $calculator,
         private readonly WorkScheduleSupport $schedule,
         private readonly TimesheetPdfGenerator $timesheetPdf,
+        private readonly FrenchPublicHolidays $holidays,
         private readonly ICurrentUserAccessor $users,
     ) {
     }
@@ -55,6 +57,7 @@ final class TimeTrackingManager
     /**
      * @param array{
      *   workDate: string,
+     *   dayKind?: string,
      *   segments: list<array{start: string, end: string}>,
      *   pauseMinutes?: int,
      *   notes?: ?string,
@@ -72,7 +75,8 @@ final class TimeTrackingManager
 
         $workDate = $this->schedule->parseDate($data['workDate'], 'workDate');
         $entry = $this->entries->findForJobAndDate($job, $workDate) ?? new TimeEntry($job, $workDate);
-        $entry->setPauseMinutes(isset($data['pauseMinutes']) ? (int) $data['pauseMinutes'] : 0);
+        $dayKind = $this->schedule->parseDayKind($data['dayKind'] ?? 'worked');
+        $entry->setDayKind($dayKind);
         if (\array_key_exists('notes', $data)) {
             $entry->setNotes(null === $data['notes'] ? null : (string) $data['notes']);
         }
@@ -81,17 +85,12 @@ final class TimeTrackingManager
                 null === $data['workedMinutesOverride'] ? null : (int) $data['workedMinutesOverride'],
             );
         }
-
-        $entry->clearSegments();
-        $segments = $this->schedule->normalizeSegments($data['segments']);
-        foreach ($segments as $i => $seg) {
-            $entry->addSegment(new TimeSegment(
-                $entry,
-                $this->schedule->parseTime($seg['start'], 'start'),
-                $this->schedule->parseTime($seg['end'], 'end'),
-                $i,
-            ));
-        }
+        $this->applyTimeSegments(
+            $entry,
+            $dayKind,
+            $data['segments'],
+            isset($data['pauseMinutes']) ? (int) $data['pauseMinutes'] : 0,
+        );
 
         $this->entries->save($entry);
 
@@ -114,8 +113,8 @@ final class TimeTrackingManager
             }
             $entry->setWorkDate($newDate);
         }
-        if (isset($data['pauseMinutes'])) {
-            $entry->setPauseMinutes((int) $data['pauseMinutes']);
+        if (isset($data['dayKind'])) {
+            $entry->setDayKind($this->schedule->parseDayKind($data['dayKind']));
         }
         if (\array_key_exists('notes', $data)) {
             $entry->setNotes(null === $data['notes'] ? null : (string) $data['notes']);
@@ -126,17 +125,18 @@ final class TimeTrackingManager
             );
         }
         if (isset($data['segments']) && \is_array($data['segments'])) {
-            $entry->clearSegments();
             /** @var list<mixed> $rawSegments */
             $rawSegments = array_values($data['segments']);
-            $segments = $this->schedule->normalizeSegments($rawSegments);
-            foreach ($segments as $i => $seg) {
-                $entry->addSegment(new TimeSegment(
-                    $entry,
-                    $this->schedule->parseTime($seg['start'], 'start'),
-                    $this->schedule->parseTime($seg['end'], 'end'),
-                    $i,
-                ));
+            $pause = isset($data['pauseMinutes']) ? (int) $data['pauseMinutes'] : $entry->getPauseMinutes();
+            $this->applyTimeSegments($entry, $entry->getDayKind(), $rawSegments, $pause);
+        } elseif (isset($data['pauseMinutes'])) {
+            $entry->setPauseMinutes((int) $data['pauseMinutes']);
+        }
+        if ($entry->getDayKind()->clearsSegments()) {
+            $entry->clearSegments();
+            $entry->setPauseMinutes(0);
+            if (!$entry->getDayKind()->allowsDurationMinutes()) {
+                $entry->setWorkedMinutesOverride(null);
             }
         }
         $this->entries->save($entry);
@@ -174,21 +174,26 @@ final class TimeTrackingManager
         for ($d = $fromDate; $d <= $toDate; $d = $d->modify('+1 day')) {
             $key = $d->format('Y-m-d');
             $byDayMap[$key] = [
-                'workDate'       => $key,
-                'plannedMinutes' => 0,
-                'actualMinutes'  => 0,
+                'workDate'         => $key,
+                'plannedMinutes'   => 0,
+                'actualMinutes'    => 0,
+                'plannedDayKind'   => WorkDayKind::Worked->value,
+                'actualDayKind'    => WorkDayKind::Worked->value,
+                'isPublicHoliday'  => $this->holidays->isHoliday($d),
             ];
         }
         foreach ($planEntries as $entry) {
             $key = $entry->getWorkDate()->format('Y-m-d');
             if (isset($byDayMap[$key])) {
                 $byDayMap[$key]['plannedMinutes'] = $this->calculator->plannedMinutes($entry);
+                $byDayMap[$key]['plannedDayKind'] = $entry->getDayKind()->value;
             }
         }
         foreach ($entries as $entry) {
             $key = $entry->getWorkDate()->format('Y-m-d');
             if (isset($byDayMap[$key])) {
                 $byDayMap[$key]['actualMinutes'] = $this->calculator->workedMinutes($entry);
+                $byDayMap[$key]['actualDayKind'] = $entry->getDayKind()->value;
             }
         }
 
@@ -262,8 +267,8 @@ final class TimeTrackingManager
         $weekActual = $this->calculator->summarizeWithContractBudget($job, $weekEntries, $contractWeekly, 7);
         $weekPlanned = $this->calculator->summarizePlanWithContractBudget($job, $weekPlans, $contractWeekly, 7);
 
-        $actualWorked = (int) $weekActual['workedMinutes'];
-        $plannedWorked = (int) $weekPlanned['workedMinutes'];
+        $actualCredited = (int) ($weekActual['creditedMinutes'] ?? $weekActual['workedMinutes']);
+        $plannedCredited = (int) ($weekPlanned['creditedMinutes'] ?? $weekPlanned['workedMinutes']);
 
         return [
             'from'                             => $weekStart->format('Y-m-d'),
@@ -272,10 +277,10 @@ final class TimeTrackingManager
             'planned'                          => $weekPlanned,
             'legalWeeklyMinutes'               => $legalWeekly,
             'contractWeeklyMinutes'            => $contractWeekly,
-            'actualOvertimeVsLegalMinutes'     => max(0, $actualWorked - $legalWeekly),
-            'plannedOvertimeVsLegalMinutes'    => max(0, $plannedWorked - $legalWeekly),
-            'actualOvertimeVsContractMinutes'  => max(0, $actualWorked - $contractWeekly),
-            'plannedOvertimeVsContractMinutes' => max(0, $plannedWorked - $contractWeekly),
+            'actualOvertimeVsLegalMinutes'     => max(0, $actualCredited - $legalWeekly),
+            'plannedOvertimeVsLegalMinutes'    => max(0, $plannedCredited - $legalWeekly),
+            'actualOvertimeVsContractMinutes'  => max(0, $actualCredited - $contractWeekly),
+            'plannedOvertimeVsContractMinutes' => max(0, $plannedCredited - $contractWeekly),
         ];
     }
 
@@ -438,14 +443,53 @@ final class TimeTrackingManager
             'id'                    => (string) $entry->getId(),
             'jobId'                 => (string) $entry->getJob()->getId(),
             'workDate'              => $entry->getWorkDate()->format('Y-m-d'),
+            'dayKind'               => $entry->getDayKind()->value,
             'pauseMinutes'          => $entry->getPauseMinutes(),
             'workedMinutesOverride' => $entry->getWorkedMinutesOverride(),
             'workedMinutes'         => $this->calculator->workedMinutes($entry),
+            'creditedMinutes'       => $this->calculator->creditedWorkedMinutes($entry),
             'notes'                 => $entry->getNotes(),
             'segments'              => $segments,
             'createdAt'             => $entry->getCreatedAt()->format(\DateTimeInterface::ATOM),
             'updatedAt'             => $entry->getUpdatedAt()->format(\DateTimeInterface::ATOM),
         ];
+    }
+
+    /**
+     * @param list<mixed> $rawSegments
+     */
+    private function applyTimeSegments(TimeEntry $entry, WorkDayKind $dayKind, array $rawSegments, int $pauseMinutes): void
+    {
+        $entry->clearSegments();
+        if ($dayKind->clearsSegments()) {
+            $entry->setPauseMinutes(0);
+            if (!$dayKind->allowsDurationMinutes()) {
+                $entry->setWorkedMinutesOverride(null);
+            }
+
+            return;
+        }
+
+        $list = array_values($rawSegments);
+        if ([] === $list) {
+            if (WorkDayKind::Ferie !== $dayKind) {
+                throw new InvalidWorkException('Au moins un créneau est requis.');
+            }
+            $entry->setPauseMinutes(max(0, $pauseMinutes));
+
+            return;
+        }
+
+        $segments = $this->schedule->normalizeSegments($list);
+        foreach ($segments as $i => $seg) {
+            $entry->addSegment(new TimeSegment(
+                $entry,
+                $this->schedule->parseTime($seg['start'], 'start'),
+                $this->schedule->parseTime($seg['end'], 'end'),
+                $i,
+            ));
+        }
+        $entry->setPauseMinutes(max(0, $pauseMinutes));
     }
 
     /**

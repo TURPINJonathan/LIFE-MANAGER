@@ -119,8 +119,10 @@ final class WorkDashboardManager
                         'value'    => $actualSummary['overtimeMinutes'],
                     ];
                 }
-                if ($plannedSummary['workedMinutes'] > 0
-                    && $actualSummary['workedMinutes'] < (int) round($plannedSummary['workedMinutes'] * 0.9)
+                $plannedCredited = (int) ($plannedSummary['creditedMinutes'] ?? $plannedSummary['workedMinutes']);
+                $actualCredited = (int) ($actualSummary['creditedMinutes'] ?? $actualSummary['workedMinutes']);
+                if ($plannedCredited > 0
+                    && $actualCredited < (int) round($plannedCredited * 0.9)
                     && (new \DateTimeImmutable()) > $from
                 ) {
                     $alerts[] = [
@@ -129,7 +131,7 @@ final class WorkDashboardManager
                         'jobId'    => (string) $job->getId(),
                         'label'    => $job->getTitle(),
                         'detail'   => 'Réel nettement sous le prévu',
-                        'value'    => $plannedSummary['workedMinutes'] - $actualSummary['workedMinutes'],
+                        'value'    => $plannedCredited - $actualCredited,
                     ];
                 }
 

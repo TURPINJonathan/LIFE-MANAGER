@@ -19,13 +19,24 @@ Les utilities de marque (`bg-accent`, `text-brand`, …) sont les mêmes partout
 | `neutral` | Accueil, login, fallback | Ambre doré |
 | `accounts` | `/comptes` (+ sous-routes) | Cyan marin |
 | `work` | `/travail` (+ sous-routes) | Vert printemps |
+| `sport` | `/sport` (+ sous-routes) | Corail |
 | `settings` | `/parametres` | Bleu |
+
+## Sport
+
+- **Nav** : Accueil / Comptes / Sport / Travail (`grid-cols-4` mobile).
+- **`/parametres/sport`** : taille, poids cible, notes ; **bibliothèque d’exercices** (silhouette face+dos côte à côte, SVG tracé depuis une carte musculaire de référence : pecs, traps, dorsaux, lombaires, épaules, bi/tri, avant-bras, abs, obliques, quads, ischios, fessiers, mollets) ; **modèles de séance** (`strength` avec exercices, ou `other`) ; BMI calculé. Scripts de régénération : `scripts/muscle-silhouette-*.mjs`.
+- **`/sport`** : dashboard mensuel (**bloc poids** stats + graphique côte à côte, toggle **90 j / Tout**, objectif ; cartes Course / Muscu ; photos récentes, activité, records indicatifs).
+- **`/sport/corps`** : **+ Poids** et **+ Mensurations** séparés (taille uniquement dans `/parametres/sport`) ; `DateField` comme Comptes ; grille photos par pose ; comparateur 2 dates / même pose.
+- **`/sport/course`** : séances manuelles (distance, durée → allure, type, RPE).
+- **`/sport/muscu`** : séances sans titre ; démarrage depuis un modèle muscu ; pas de création d’exercice / modèle ici.
+- Accueil : carte KPI Sport (poids, course, muscu).
 
 ## Travail
 
 - **`/parametres/travail`** : CRUD travailleurs (prénom / nom) et emplois (contrat, taux, cotisations, PAS, retenues mensuelles mutuelle / prévoyance / autres, HS, pointeuse, **semaine type**) — dialog emploi large, sections Poste / Contrat / Rémunération / Estimation nette — comme `/parametres/comptes`.
 - **`/travail`** : dashboard mensuel type Comptes (sélecteur de mois, carte synthèse prévu/réel + brut/net, cartes par personne, timeline heures cumulées, alertes HS / sous-heures). Une alerte ouverte via la cloche est écartée localement tant que sa valeur ne change pas. Structure via engrenage → paramètres.
-- **`/travail/:jobId`** : chrome type ledger (toggle **Temps** / Documents, nav mois). Un seul calendrier avec **prévu + réel** par jour ; clic → dialog élargi (prévu et réel côte à côte, copie du prévu dans la barre d’actions). Synthèse mois brut/net prévu+réel ; **par semaine** : heures, brut/net, HS vs 35h et vs contrat. « Remplir » applique la **semaine type** définie dans le paramétrage de l’emploi. Export PDF (bouton) : dialog avec choix **feuille d’heures** / **pointage vierge**, aperçu, téléchargement et impression. Documents : filtre + `ChoiceCards` + confirm. Query `?onglet=` / `?mois=`.
+- **`/travail/:jobId`** : chrome type ledger (toggle **Temps** / Documents, nav mois). Un seul calendrier avec **prévu + réel** par jour (badges CP / Récup / Férié, hint férié FR) ; clic → dialog (type **Travail / CP / Récup / Férié** ; récup avec **durée optionnelle** en heures, prévu et réel côte à côte, copie du prévu dans la barre d’actions). Synthèse mois brut/net prévu+réel (crédits journée type pour absences) ; **par semaine** : heures, brut/net, HS vs 35h et vs contrat. « Remplir » applique la **semaine type** définie dans le paramétrage de l’emploi. Export PDF (bouton) : dialog avec choix **feuille d’heures** / **pointage vierge**, aperçu, téléchargement et impression (absences fusionnées + emoji). Documents : filtre + `ChoiceCards` + confirm. Query `?onglet=` / `?mois=`.
 
 ## Comptes, catégories & enseignes
 

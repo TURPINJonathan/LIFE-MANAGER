@@ -11,6 +11,7 @@ use App\Module\Work\Domain\Entity\Job;
 use App\Module\Work\Domain\Entity\TimeEntry;
 use App\Module\Work\Domain\Entity\TimeSegment;
 use App\Module\Work\Domain\Entity\Worker;
+use App\Module\Work\Domain\Enum\WorkDayKind;
 use App\Module\Work\Service\FrenchPublicHolidays;
 use App\Module\Work\Service\TimesheetPdfGenerator;
 use App\Module\Work\Service\WorkTimeCalculator;
@@ -90,5 +91,30 @@ final class TimesheetPdfGeneratorTest extends TestCase
         self::assertStringContainsString('feuille-heures-2026-09', $result['filename']);
         self::assertStringContainsString('jean-dupont', $result['filename']);
         self::assertStringEndsWith('.pdf', $result['filename']);
+    }
+
+    public function testGenerateProducesPdfWithCpDay(): void
+    {
+        $user = new User('worker@example.test', 'hash', 'Jean', 'Dupont', [UserRole::User]);
+        $worker = new Worker($user, 'Jean', 'Dupont');
+        $job = new Job(
+            $worker,
+            'Vendeur',
+            'Boutique',
+            new \DateTimeImmutable('2026-01-01'),
+            1200,
+        );
+
+        $entry = new TimeEntry($job, new \DateTimeImmutable('2026-09-02'));
+        $entry->setDayKind(WorkDayKind::Cp);
+
+        $result = $this->generator->generate($job, '2026-09', [$entry]);
+
+        self::assertStringStartsWith('%PDF', $result['binary']);
+        self::assertSame('🏖 CP', WorkDayKind::Cp->pdfLabel());
+        self::assertTrue(
+            (new WorkTimeCalculator($this->createMock(IGrossToNetEstimator::class)))
+                ->isClockAbsence(WorkDayKind::Cp, 0),
+        );
     }
 }

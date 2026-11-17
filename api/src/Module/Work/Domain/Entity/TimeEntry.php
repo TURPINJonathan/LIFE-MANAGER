@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Module\Work\Domain\Entity;
 
+use App\Module\Work\Domain\Enum\WorkDayKind;
 use App\Module\Work\Repository\TimeEntryRepository;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\Common\Collections\Collection;
@@ -28,6 +29,9 @@ class TimeEntry
 
     #[ORM\Column(type: Types::DATE_IMMUTABLE)]
     private \DateTimeImmutable $workDate;
+
+    #[ORM\Column(length: 16, enumType: WorkDayKind::class)]
+    private WorkDayKind $dayKind = WorkDayKind::Worked;
 
     #[ORM\Column(type: Types::INTEGER)]
     private int $pauseMinutes = 0;
@@ -77,6 +81,17 @@ class TimeEntry
     public function setWorkDate(\DateTimeImmutable $workDate): void
     {
         $this->workDate = $workDate;
+        $this->touch();
+    }
+
+    public function getDayKind(): WorkDayKind
+    {
+        return $this->dayKind;
+    }
+
+    public function setDayKind(WorkDayKind $dayKind): void
+    {
+        $this->dayKind = $dayKind;
         $this->touch();
     }
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Module\Work\Domain\Entity;
 
+use App\Module\Work\Domain\Enum\WorkDayKind;
 use App\Module\Work\Repository\WorkPlanEntryRepository;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\Common\Collections\Collection;
@@ -29,8 +30,15 @@ class WorkPlanEntry
     #[ORM\Column(type: Types::DATE_IMMUTABLE)]
     private \DateTimeImmutable $workDate;
 
+    #[ORM\Column(length: 16, enumType: WorkDayKind::class)]
+    private WorkDayKind $dayKind = WorkDayKind::Worked;
+
     #[ORM\Column(type: Types::INTEGER)]
     private int $pauseMinutes = 0;
+
+    /** Durée optionnelle (ex. récup), en minutes. */
+    #[ORM\Column(type: Types::INTEGER, nullable: true)]
+    private ?int $plannedMinutesOverride = null;
 
     #[ORM\Column(type: Types::TEXT, nullable: true)]
     private ?string $notes = null;
@@ -77,6 +85,17 @@ class WorkPlanEntry
         $this->touch();
     }
 
+    public function getDayKind(): WorkDayKind
+    {
+        return $this->dayKind;
+    }
+
+    public function setDayKind(WorkDayKind $dayKind): void
+    {
+        $this->dayKind = $dayKind;
+        $this->touch();
+    }
+
     public function getPauseMinutes(): int
     {
         return $this->pauseMinutes;
@@ -85,6 +104,19 @@ class WorkPlanEntry
     public function setPauseMinutes(int $pauseMinutes): void
     {
         $this->pauseMinutes = max(0, $pauseMinutes);
+        $this->touch();
+    }
+
+    public function getPlannedMinutesOverride(): ?int
+    {
+        return $this->plannedMinutesOverride;
+    }
+
+    public function setPlannedMinutesOverride(?int $plannedMinutesOverride): void
+    {
+        $this->plannedMinutesOverride = null === $plannedMinutesOverride
+            ? null
+            : max(0, $plannedMinutesOverride);
         $this->touch();
     }
 

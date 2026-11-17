@@ -47,10 +47,14 @@ final class WorkPlanController extends AbstractController
             /** @var list<array{start: string, end: string}> $segmentList */
             $segmentList = array_values($segments);
             $payload = $this->plans->upsertEntry($jobId, [
-                'workDate'     => JsonRequest::requireString($data, 'workDate'),
-                'segments'     => $segmentList,
-                'pauseMinutes' => isset($data['pauseMinutes']) && \is_int($data['pauseMinutes']) ? $data['pauseMinutes'] : 0,
-                'notes'        => JsonRequest::optionalString($data, 'notes'),
+                'workDate'               => JsonRequest::requireString($data, 'workDate'),
+                'dayKind'                => \is_string($data['dayKind'] ?? null) ? $data['dayKind'] : 'worked',
+                'segments'               => $segmentList,
+                'pauseMinutes'           => isset($data['pauseMinutes']) && \is_int($data['pauseMinutes']) ? $data['pauseMinutes'] : 0,
+                'notes'                  => JsonRequest::optionalString($data, 'notes'),
+                'plannedMinutesOverride' => \array_key_exists('plannedMinutesOverride', $data)
+                    ? (null === $data['plannedMinutesOverride'] ? null : (int) $data['plannedMinutesOverride'])
+                    : null,
             ]);
         } catch (JobNotFoundException $e) {
             return JsonRequest::error($e, Response::HTTP_NOT_FOUND);

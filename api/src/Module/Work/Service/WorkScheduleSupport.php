@@ -4,10 +4,27 @@ declare(strict_types=1);
 
 namespace App\Module\Work\Service;
 
+use App\Module\Work\Domain\Enum\WorkDayKind;
 use App\Module\Work\Exception\InvalidWorkException;
 
 final class WorkScheduleSupport
 {
+    public function parseDayKind(mixed $value): WorkDayKind
+    {
+        if (null === $value || '' === $value) {
+            return WorkDayKind::Worked;
+        }
+        if (!\is_string($value)) {
+            throw new InvalidWorkException('Le champ "dayKind" est invalide.');
+        }
+        $kind = WorkDayKind::tryFrom($value);
+        if (null === $kind) {
+            throw new InvalidWorkException('Valeur invalide pour "dayKind".');
+        }
+
+        return $kind;
+    }
+
     /**
      * @param list<mixed> $raw
      *

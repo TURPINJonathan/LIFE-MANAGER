@@ -5,6 +5,7 @@ import type {
   TimeShortcut,
   TimeStats,
   WorkDashboard,
+  WorkDayKind,
   WorkDocument,
   WorkDocumentKind,
   WorkJob,
@@ -122,6 +123,7 @@ export async function upsertTimeEntry(
   jobId: string,
   body: {
     workDate: string;
+    dayKind?: WorkDayKind;
     segments: TimeSegmentInput[];
     pauseMinutes?: number;
     notes?: string | null;
@@ -248,9 +250,11 @@ export async function upsertPlanEntry(
   jobId: string,
   body: {
     workDate: string;
+    dayKind?: WorkDayKind;
     segments: TimeSegmentInput[];
     pauseMinutes?: number;
     notes?: string | null;
+    plannedMinutesOverride?: number | null;
   },
 ): Promise<WorkPlanEntry> {
   const response = await apiFetch(

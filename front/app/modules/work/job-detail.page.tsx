@@ -108,8 +108,10 @@ function monthRange(yearMonth: string): { from: string; to: string } {
 
 function emptyLane(): DayLaneDraft {
   return {
+    dayKind: 'worked',
     segments: DEFAULT_DAY_SHORTCUT.segments.map((s) => ({ ...s })),
     pauseMinutes: DEFAULT_DAY_SHORTCUT.pauseMinutes,
+    durationMinutes: null,
     notes: '',
     existingId: null,
   };
@@ -118,8 +120,13 @@ function emptyLane(): DayLaneDraft {
 function laneFromEntry(entry: TimeEntry | null): DayLaneDraft {
   if (!entry) return emptyLane();
   return {
+    dayKind: entry.dayKind ?? 'worked',
     segments: entry.segments.map((s) => ({ start: s.start, end: s.end })),
     pauseMinutes: entry.pauseMinutes,
+    durationMinutes:
+      entry.dayKind === 'recup'
+        ? (entry.workedMinutesOverride ?? (entry.workedMinutes > 0 ? entry.workedMinutes : null))
+        : null,
     notes: entry.notes ?? '',
     existingId: entry.id,
   };
@@ -128,8 +135,13 @@ function laneFromEntry(entry: TimeEntry | null): DayLaneDraft {
 function laneFromPlan(entry: WorkPlanEntry | null): DayLaneDraft {
   if (!entry) return emptyLane();
   return {
+    dayKind: entry.dayKind ?? 'worked',
     segments: entry.segments.map((s) => ({ start: s.start, end: s.end })),
     pauseMinutes: entry.pauseMinutes,
+    durationMinutes:
+      entry.dayKind === 'recup'
+        ? (entry.plannedMinutesOverride ?? (entry.plannedMinutes > 0 ? entry.plannedMinutes : null))
+        : null,
     notes: entry.notes ?? '',
     existingId: entry.id,
   };
@@ -295,8 +307,10 @@ export function JobDetailPage() {
   const copyPlannedToActual = () => {
     setActualDraft((prev) => ({
       ...prev,
+      dayKind: plannedDraft.dayKind,
       segments: plannedDraft.segments.map((s) => ({ ...s })),
       pauseMinutes: plannedDraft.pauseMinutes,
+      durationMinutes: plannedDraft.durationMinutes,
       notes: plannedDraft.notes,
     }));
     setActualDirty(true);
@@ -318,17 +332,22 @@ export function JobDetailPage() {
       if (shouldSavePlanned) {
         await upsertPlanEntry(token, jobId, {
           workDate: dayDate,
+          dayKind: plannedDraft.dayKind,
           segments: plannedDraft.segments,
           pauseMinutes: plannedDraft.pauseMinutes,
           notes: plannedDraft.notes || null,
+          plannedMinutesOverride:
+            plannedDraft.dayKind === 'recup' ? plannedDraft.durationMinutes : null,
         });
       }
       if (shouldSaveActual) {
         await upsertTimeEntry(token, jobId, {
           workDate: dayDate,
+          dayKind: actualDraft.dayKind,
           segments: actualDraft.segments,
           pauseMinutes: actualDraft.pauseMinutes,
           notes: actualDraft.notes || null,
+          workedMinutesOverride: actualDraft.dayKind === 'recup' ? actualDraft.durationMinutes : null,
         });
       }
       if (shouldSavePlanned && shouldSaveActual) toastSuccess('Journée enregistrée.');
@@ -768,6 +787,7 @@ export function JobDetailPage() {
         shortcuts={shortcuts}
         timeTrackingEnabled={job.timeTrackingEnabled}
         busy={busy}
+        isPublicHoliday={Boolean(stats?.days.find((d) => d.workDate === dayDate)?.isPublicHoliday)}
         onChangePlanned={(next) => {
           setPlannedDraft(next);
           setPlannedDirty(true);

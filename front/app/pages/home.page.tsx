@@ -23,6 +23,7 @@ import {
   deletePlanEntry,
   deleteTimeEntry,
   fetchForecastStatsDashboard,
+  fetchSportDashboard,
   fetchWorkDashboard,
   listAccounts,
   listPlanEntries,
@@ -35,6 +36,7 @@ import { useAuthStore } from '@store';
 import type {
   Account,
   ForecastStats,
+  SportDashboard,
   TimeEntry,
   TimeShortcut,
   WorkDashboard,
@@ -43,13 +45,15 @@ import type {
   WorkPlanEntry,
 } from '@app-types';
 import { cn, formatCents, signedAmountClass, toastFromError, toastInfo, toastSuccess, todayIsoLocal } from '@utils';
+import { formatWeightDelta, gramsToKgLabel, metersToKmLabel } from '@sport';
 
 function OverviewSkeleton() {
   return (
-    <div className="grid gap-4 lg:grid-cols-2" aria-hidden="true">
+    <div className="grid gap-4 lg:grid-cols-3" aria-hidden="true">
       <div className="h-64 animate-pulse rounded-panel bg-subtle" />
       <div className="h-64 animate-pulse rounded-panel bg-subtle" />
-      <div className="h-36 animate-pulse rounded-panel bg-subtle lg:col-span-2" />
+      <div className="h-64 animate-pulse rounded-panel bg-subtle" />
+      <div className="h-36 animate-pulse rounded-panel bg-subtle lg:col-span-3" />
     </div>
   );
 }
@@ -134,8 +138,10 @@ function FlowMetric({
 
 function emptyLane(): DayLaneDraft {
   return {
+    dayKind: 'worked',
     segments: DEFAULT_DAY_SHORTCUT.segments.map((segment) => ({ ...segment })),
     pauseMinutes: DEFAULT_DAY_SHORTCUT.pauseMinutes,
+    durationMinutes: null,
     notes: '',
     existingId: null,
   };
@@ -144,8 +150,13 @@ function emptyLane(): DayLaneDraft {
 function laneFromEntry(entry: TimeEntry | null): DayLaneDraft {
   if (!entry) return emptyLane();
   return {
+    dayKind: entry.dayKind ?? 'worked',
     segments: entry.segments.map((segment) => ({ start: segment.start, end: segment.end })),
     pauseMinutes: entry.pauseMinutes,
+    durationMinutes:
+      entry.dayKind === 'recup'
+        ? (entry.workedMinutesOverride ?? (entry.workedMinutes > 0 ? entry.workedMinutes : null))
+        : null,
     notes: entry.notes ?? '',
     existingId: entry.id,
   };
@@ -154,8 +165,13 @@ function laneFromEntry(entry: TimeEntry | null): DayLaneDraft {
 function laneFromPlan(entry: WorkPlanEntry | null): DayLaneDraft {
   if (!entry) return emptyLane();
   return {
+    dayKind: entry.dayKind ?? 'worked',
     segments: entry.segments.map((segment) => ({ start: segment.start, end: segment.end })),
     pauseMinutes: entry.pauseMinutes,
+    durationMinutes:
+      entry.dayKind === 'recup'
+        ? (entry.plannedMinutesOverride ?? (entry.plannedMinutes > 0 ? entry.plannedMinutes : null))
+        : null,
     notes: entry.notes ?? '',
     existingId: entry.id,
   };
@@ -189,6 +205,7 @@ export function HomePage() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [statsBySubId, setStatsBySubId] = useState<Record<string, ForecastStats | null>>({});
   const [work, setWork] = useState<WorkDashboard | null>(null);
+  const [sport, setSport] = useState<SportDashboard | null>(null);
 
   const [clockOpen, setClockOpen] = useState(false);
   const [clockBusy, setClockBusy] = useState(false);
@@ -199,14 +216,16 @@ export function HomePage() {
 
   const reloadHome = async () => {
     if (!token) return;
-    const [accountRows, forecastDashboard, workDashboard] = await Promise.all([
+    const [accountRows, forecastDashboard, workDashboard, sportDashboard] = await Promise.all([
       listAccounts(token),
       fetchForecastStatsDashboard(token, yearMonth, false),
       fetchWorkDashboard(token, yearMonth),
+      fetchSportDashboard(token, yearMonth),
     ]);
     setAccounts(accountRows);
     setStatsBySubId(forecastDashboard.current);
     setWork(workDashboard);
+    setSport(sportDashboard);
   };
 
   useEffect(() => {
@@ -350,17 +369,22 @@ export function HomePage() {
       if (shouldSavePlanned) {
         await upsertPlanEntry(token, clock.job.id, {
           workDate: clock.workDate,
+          dayKind: clock.planned.dayKind,
           segments: clock.planned.segments,
           pauseMinutes: clock.planned.pauseMinutes,
           notes: clock.planned.notes || null,
+          plannedMinutesOverride:
+            clock.planned.dayKind === 'recup' ? clock.planned.durationMinutes : null,
         });
       }
       if (shouldSaveActual) {
         await upsertTimeEntry(token, clock.job.id, {
           workDate: clock.workDate,
+          dayKind: clock.actual.dayKind,
           segments: clock.actual.segments,
           pauseMinutes: clock.actual.pauseMinutes,
           notes: clock.actual.notes || null,
+          workedMinutesOverride: clock.actual.dayKind === 'recup' ? clock.actual.durationMinutes : null,
         });
       }
       if (shouldSavePlanned && shouldSaveActual) toastSuccess('Journée enregistrée.');
@@ -429,7 +453,7 @@ export function HomePage() {
         {loading ? (
           <OverviewSkeleton />
         ) : (
-          <div className="grid gap-4 lg:grid-cols-2 lg:items-stretch">
+          <div className="grid gap-4 lg:grid-cols-3 lg:items-stretch">
             <section
               data-accent={APP_ACCENT.accounts}
               className="relative flex h-full min-h-0 flex-col gap-3 overflow-hidden rounded-panel border border-accent/20 bg-accent-tint/60 p-3"
@@ -506,6 +530,83 @@ export function HomePage() {
                       plannedCents={forecast.totals.plannedExpenseCents}
                       actualCents={forecast.totals.actualExpenseCents}
                       tone="expense"
+                    />
+                  </div>
+                </div>
+              )}
+            </section>
+
+            <section
+              data-accent={APP_ACCENT.sport}
+              className="relative flex h-full min-h-0 flex-col gap-3 overflow-hidden rounded-panel border border-accent/20 bg-accent-tint/60 p-3"
+            >
+              <Icon
+                name="exercise"
+                aria-hidden
+                className="pointer-events-none absolute top-1/2 -right-10 -translate-y-1/2 text-[10rem]! leading-none text-accent opacity-[0.12]"
+              />
+              <div className="relative z-10 flex shrink-0 items-center gap-2">
+                <Icon name="exercise" className="text-icon-sm text-accent-press" />
+                <Typography variant="title" className="min-w-0 flex-1">
+                  Sport
+                </Typography>
+                <Link
+                  to={APP_ROUTE.sport}
+                  className="inline-flex items-center gap-1 text-control font-medium text-fg-secondary no-underline hover:text-accent-press"
+                >
+                  Voir
+                  <Icon name="arrow_forward" className="text-icon-sm" />
+                </Link>
+              </div>
+
+              {!sport ||
+              (sport.body.logCount === 0 &&
+                sport.running.sessionCount === 0 &&
+                sport.strength.sessionCount === 0) ? (
+                <EmptyState
+                  icon="exercise"
+                  title="Pas encore de suivi"
+                  message="Poids, course et musculation — commence dans Sport."
+                  className="relative z-10 flex-1 py-6"
+                  action={
+                    <Link
+                      to={APP_ROUTE.sport}
+                      className="mt-1 inline-flex h-9 items-center justify-center rounded-control bg-accent px-3 text-control font-medium text-white hover:bg-accent-press"
+                    >
+                      Ouvrir Sport
+                    </Link>
+                  }
+                />
+              ) : (
+                <div className="relative z-10 flex min-h-0 flex-1 flex-col gap-3">
+                  <div className="shrink-0">
+                    <p className="text-[11px] text-fg-muted">Poids</p>
+                    <p className="mt-0.5 text-[1.65rem] font-bold leading-none tracking-tight tabular-nums text-brand">
+                      {gramsToKgLabel(sport.body.latestWeightGrams)}
+                    </p>
+                    <p className="mt-1.5 text-[11px] text-fg-muted">
+                      {formatWeightDelta(sport.body.deltaGrams)}
+                      {sport.profile.bmi != null ? (
+                        <>
+                          <span className="mx-1.5 text-border">·</span>
+                          BMI {sport.profile.bmi.toFixed(1).replace('.', ',')}
+                        </>
+                      ) : null}
+                    </p>
+                  </div>
+                  <div className="grid min-h-0 flex-1 grid-cols-2 gap-2">
+                    <Metric
+                      className="h-full"
+                      label="Course"
+                      value={metersToKmLabel(sport.running.distanceMeters)}
+                      hint={`${sport.running.sessionCount} séance${sport.running.sessionCount > 1 ? 's' : ''}`}
+                      valueClassName="text-brand"
+                    />
+                    <Metric
+                      className="h-full"
+                      label="Muscu"
+                      value={String(sport.strength.sessionCount)}
+                      hint={`Vol. ${gramsToKgLabel(sport.strength.volumeGrams, 0)}`}
                     />
                   </div>
                 </div>
@@ -643,7 +744,7 @@ export function HomePage() {
               )}
             </section>
 
-            <div className="grid gap-4 lg:col-span-2 lg:grid-cols-2 lg:items-start">
+            <div className="grid gap-4 lg:col-span-3 lg:grid-cols-2 lg:items-start">
               {hasAccounts ? (
                 <section
                   data-accent={APP_ACCENT.accounts}
@@ -799,8 +900,10 @@ export function HomePage() {
                   ...prev,
                   actual: {
                     ...prev.actual,
+                    dayKind: prev.planned.dayKind,
                     segments: prev.planned.segments.map((segment) => ({ ...segment })),
                     pauseMinutes: prev.planned.pauseMinutes,
+                    durationMinutes: prev.planned.durationMinutes,
                     notes: prev.planned.notes,
                   },
                   actualDirty: true,

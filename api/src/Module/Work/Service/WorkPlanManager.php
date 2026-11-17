@@ -7,6 +7,7 @@ namespace App\Module\Work\Service;
 use App\Module\Security\Contract\Service\ICurrentUserAccessor;
 use App\Module\Work\Domain\Entity\WorkPlanEntry;
 use App\Module\Work\Domain\Entity\WorkPlanSegment;
+use App\Module\Work\Domain\Enum\WorkDayKind;
 use App\Module\Work\Exception\InvalidWorkException;
 use App\Module\Work\Exception\WorkPlanEntryNotFoundException;
 use App\Module\Work\Repository\TimeShortcutRepository;
@@ -48,9 +49,11 @@ final class WorkPlanManager
     /**
      * @param array{
      *   workDate: string,
+     *   dayKind?: string,
      *   segments: list<array{start: string, end: string}>,
      *   pauseMinutes?: int,
-     *   notes?: ?string
+     *   notes?: ?string,
+     *   plannedMinutesOverride?: ?int
      * } $data
      *
      * @return array<string, mixed>
@@ -60,11 +63,22 @@ final class WorkPlanManager
         $job = $this->jobs->requireJob($jobId);
         $workDate = $this->schedule->parseDate($data['workDate'], 'workDate');
         $entry = $this->plans->findForJobAndDate($job, $workDate) ?? new WorkPlanEntry($job, $workDate);
-        $entry->setPauseMinutes(isset($data['pauseMinutes']) ? (int) $data['pauseMinutes'] : 0);
+        $dayKind = $this->schedule->parseDayKind($data['dayKind'] ?? 'worked');
+        $entry->setDayKind($dayKind);
         if (\array_key_exists('notes', $data)) {
             $entry->setNotes(null === $data['notes'] ? null : (string) $data['notes']);
         }
-        $this->replaceSegments($entry, $data['segments']);
+        if (\array_key_exists('plannedMinutesOverride', $data)) {
+            $entry->setPlannedMinutesOverride(
+                null === $data['plannedMinutesOverride'] ? null : (int) $data['plannedMinutesOverride'],
+            );
+        }
+        $this->applyPlanSegments(
+            $entry,
+            $dayKind,
+            $data['segments'],
+            isset($data['pauseMinutes']) ? (int) $data['pauseMinutes'] : 0,
+        );
         $this->plans->save($entry);
 
         return $this->serialize($entry);
@@ -86,16 +100,31 @@ final class WorkPlanManager
             }
             $entry->setWorkDate($newDate);
         }
-        if (isset($data['pauseMinutes'])) {
-            $entry->setPauseMinutes((int) $data['pauseMinutes']);
+        if (isset($data['dayKind'])) {
+            $entry->setDayKind($this->schedule->parseDayKind($data['dayKind']));
         }
         if (\array_key_exists('notes', $data)) {
             $entry->setNotes(null === $data['notes'] ? null : (string) $data['notes']);
         }
+        if (\array_key_exists('plannedMinutesOverride', $data)) {
+            $entry->setPlannedMinutesOverride(
+                null === $data['plannedMinutesOverride'] ? null : (int) $data['plannedMinutesOverride'],
+            );
+        }
         if (isset($data['segments']) && \is_array($data['segments'])) {
             /** @var list<mixed> $raw */
             $raw = array_values($data['segments']);
-            $this->replaceSegments($entry, $this->schedule->normalizeSegments($raw));
+            $pause = isset($data['pauseMinutes']) ? (int) $data['pauseMinutes'] : $entry->getPauseMinutes();
+            $this->applyPlanSegments($entry, $entry->getDayKind(), $raw, $pause);
+        } elseif (isset($data['pauseMinutes'])) {
+            $entry->setPauseMinutes((int) $data['pauseMinutes']);
+        }
+        if ($entry->getDayKind()->clearsSegments()) {
+            $entry->clearSegments();
+            $entry->setPauseMinutes(0);
+            if (!$entry->getDayKind()->allowsDurationMinutes()) {
+                $entry->setPlannedMinutesOverride(null);
+            }
         }
         $this->plans->save($entry);
 
@@ -192,6 +221,8 @@ final class WorkPlanManager
                 continue;
             }
             $entry = $existing ?? new WorkPlanEntry($job, $day);
+            $entry->setDayKind(WorkDayKind::Worked);
+            $entry->setPlannedMinutesOverride(null);
             $entry->setPauseMinutes($pause);
             $this->replaceSegments($entry, $segments);
             $this->plans->save($entry);
@@ -206,12 +237,32 @@ final class WorkPlanManager
     }
 
     /**
-     * @param list<array{start: string, end: string}> $segments
+     * @param list<mixed> $rawSegments
      */
-    private function replaceSegments(WorkPlanEntry $entry, array $segments): void
+    private function applyPlanSegments(WorkPlanEntry $entry, WorkDayKind $dayKind, array $rawSegments, int $pauseMinutes): void
     {
-        $normalized = $this->schedule->normalizeSegments($segments);
         $entry->clearSegments();
+        if ($dayKind->clearsSegments()) {
+            $entry->setPauseMinutes(0);
+            if (!$dayKind->allowsDurationMinutes()) {
+                $entry->setPlannedMinutesOverride(null);
+            }
+
+            return;
+        }
+        $entry->setPlannedMinutesOverride(null);
+
+        $list = array_values($rawSegments);
+        if ([] === $list) {
+            if (WorkDayKind::Ferie !== $dayKind) {
+                throw new InvalidWorkException('Au moins un créneau est requis.');
+            }
+            $entry->setPauseMinutes(max(0, $pauseMinutes));
+
+            return;
+        }
+
+        $normalized = $this->schedule->normalizeSegments($list);
         foreach ($normalized as $i => $seg) {
             $entry->addSegment(new WorkPlanSegment(
                 $entry,
@@ -220,6 +271,15 @@ final class WorkPlanManager
                 $i,
             ));
         }
+        $entry->setPauseMinutes(max(0, $pauseMinutes));
+    }
+
+    /**
+     * @param list<array{start: string, end: string}> $segments
+     */
+    private function replaceSegments(WorkPlanEntry $entry, array $segments): void
+    {
+        $this->applyPlanSegments($entry, WorkDayKind::Worked, $segments, $entry->getPauseMinutes());
     }
 
     private function requireOwned(string $id): WorkPlanEntry
@@ -253,15 +313,18 @@ final class WorkPlanManager
         }
 
         return [
-            'id'             => (string) $entry->getId(),
-            'jobId'          => (string) $entry->getJob()->getId(),
-            'workDate'       => $entry->getWorkDate()->format('Y-m-d'),
-            'pauseMinutes'   => $entry->getPauseMinutes(),
-            'plannedMinutes' => $this->calculator->plannedMinutes($entry),
-            'notes'          => $entry->getNotes(),
-            'segments'       => $segments,
-            'createdAt'      => $entry->getCreatedAt()->format(\DateTimeInterface::ATOM),
-            'updatedAt'      => $entry->getUpdatedAt()->format(\DateTimeInterface::ATOM),
+            'id'                     => (string) $entry->getId(),
+            'jobId'                  => (string) $entry->getJob()->getId(),
+            'workDate'               => $entry->getWorkDate()->format('Y-m-d'),
+            'dayKind'                => $entry->getDayKind()->value,
+            'pauseMinutes'           => $entry->getPauseMinutes(),
+            'plannedMinutesOverride' => $entry->getPlannedMinutesOverride(),
+            'plannedMinutes'         => $this->calculator->plannedMinutes($entry),
+            'creditedMinutes'        => $this->calculator->creditedPlannedMinutes($entry),
+            'notes'                  => $entry->getNotes(),
+            'segments'               => $segments,
+            'createdAt'              => $entry->getCreatedAt()->format(\DateTimeInterface::ATOM),
+            'updatedAt'              => $entry->getUpdatedAt()->format(\DateTimeInterface::ATOM),
         ];
     }
 }

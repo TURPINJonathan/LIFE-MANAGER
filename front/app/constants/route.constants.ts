@@ -7,6 +7,10 @@ export const APP_ROUTE = {
   work: '/travail',
   workJob: '/travail/:jobId',
   workNew: '/travail/nouveau',
+  sport: '/sport',
+  sportBody: '/sport/corps',
+  sportRun: '/sport/course',
+  sportStrength: '/sport/muscu',
   settings: '/parametres',
   settingsSection: '/parametres/:section',
 } as const;
@@ -34,7 +38,7 @@ export function accountLedgerPath(
 }
 
 export function settingsPath(
-  section: 'profil' | 'comptes' | 'travail' | 'categories' | 'enseignes' = 'profil',
+  section: 'profil' | 'comptes' | 'travail' | 'sport' | 'categories' | 'enseignes' = 'profil',
 ): string {
   return `/parametres/${section}`;
 }

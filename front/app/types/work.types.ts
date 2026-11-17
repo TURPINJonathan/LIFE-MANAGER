@@ -2,6 +2,7 @@ export type ContractType = 'cdi' | 'cdd' | 'interim' | 'apprenticeship' | 'other
 export type JobStatus = 'non_cadre' | 'cadre';
 export type WorkDocumentKind = 'contract' | 'payslip' | 'other';
 export type NetEstimateMode = 'params' | 'external';
+export type WorkDayKind = 'worked' | 'cp' | 'recup' | 'ferie';
 
 export type WorkJobSummary = {
   id: string;
@@ -95,9 +96,11 @@ export type TimeEntry = {
   id: string;
   jobId: string;
   workDate: string;
+  dayKind: WorkDayKind;
   pauseMinutes: number;
   workedMinutesOverride: number | null;
   workedMinutes: number;
+  creditedMinutes?: number;
   notes: string | null;
   segments: Array<TimeSegmentInput & { id: string; position: number }>;
   createdAt: string;
@@ -129,6 +132,7 @@ export type WorkDocument = {
 
 export type TimeStatsSummary = {
   workedMinutes: number;
+  creditedMinutes?: number;
   contractMinutes: number;
   regularMinutes: number;
   overtimeMinutes: number;
@@ -170,7 +174,14 @@ export type TimeStats = {
   };
   /** Semaines calendaires qui intersectent la période (bornes complètes). */
   weeks?: TimeWeekStats[];
-  days: Array<{ workDate: string; plannedMinutes: number; actualMinutes: number }>;
+  days: Array<{
+    workDate: string;
+    plannedMinutes: number;
+    actualMinutes: number;
+    plannedDayKind?: WorkDayKind;
+    actualDayKind?: WorkDayKind;
+    isPublicHoliday?: boolean;
+  }>;
   entryCount: number;
   planCount?: number;
 };
@@ -179,8 +190,11 @@ export type WorkPlanEntry = {
   id: string;
   jobId: string;
   workDate: string;
+  dayKind: WorkDayKind;
   pauseMinutes: number;
+  plannedMinutesOverride?: number | null;
   plannedMinutes: number;
+  creditedMinutes?: number;
   notes: string | null;
   segments: Array<TimeSegmentInput & { id: string; position: number }>;
   createdAt: string;

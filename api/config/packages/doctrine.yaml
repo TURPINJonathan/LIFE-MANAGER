@@ -44,6 +44,12 @@ doctrine:
                 dir: '%kernel.project_dir%/src/Module/Work/Domain/Entity'
                 prefix: 'App\Module\Work\Domain\Entity'
                 alias: Work
+            Sport:
+                type: attribute
+                is_bundle: false
+                dir: '%kernel.project_dir%/src/Module/Sport/Domain/Entity'
+                prefix: 'App\Module\Sport\Domain\Entity'
+                alias: Sport
 
 when@prod:
     doctrine:

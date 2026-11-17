@@ -49,6 +49,7 @@ final class TimeTrackingController extends AbstractController
             $segmentList = array_values($segments);
             $payload = $this->time->upsertEntry($jobId, [
                 'workDate'              => JsonRequest::requireString($data, 'workDate'),
+                'dayKind'               => \is_string($data['dayKind'] ?? null) ? $data['dayKind'] : 'worked',
                 'segments'              => $segmentList,
                 'pauseMinutes'          => isset($data['pauseMinutes']) && \is_int($data['pauseMinutes']) ? $data['pauseMinutes'] : 0,
                 'notes'                 => JsonRequest::optionalString($data, 'notes'),

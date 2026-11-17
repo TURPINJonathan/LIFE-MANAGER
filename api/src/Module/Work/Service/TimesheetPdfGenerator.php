@@ -89,35 +89,46 @@ final class TimesheetPdfGenerator
             $hasMorning = false;
             $hasAfternoon = false;
 
+            $specialLabel = null;
             if (null !== $entry) {
-                $segments = [];
-                foreach ($entry->getSegments() as $segment) {
-                    $segments[] = $segment;
-                }
-                if (isset($segments[0])) {
-                    $hasMorning = true;
-                    $morningStart = $segments[0]->getStartTime()->format('H:i');
-                    $morningEnd = $segments[0]->getEndTime()->format('H:i');
-                    $morningTotal = $this->formatMinutes(
-                        $this->calculator->segmentMinutes($segments[0]->getStartTime(), $segments[0]->getEndTime()),
-                    );
-                }
-                if (isset($segments[1])) {
-                    $hasAfternoon = true;
-                    $afternoonStart = $segments[1]->getStartTime()->format('H:i');
-                    $afternoonEnd = $segments[1]->getEndTime()->format('H:i');
-                    $afternoonTotal = $this->formatMinutes(
-                        $this->calculator->segmentMinutes($segments[1]->getStartTime(), $segments[1]->getEndTime()),
-                    );
-                }
-                $pauseMinutes = $entry->getPauseMinutes();
-                $pause = $pauseMinutes > 0 ? $this->formatMinutes($pauseMinutes) : '';
+                $kind = $entry->getDayKind();
+                $isAbsence = $this->calculator->isClockAbsence($kind, $entry->getSegments()->count());
+                $specialLabel = $isAbsence ? $kind->pdfLabel() : null;
                 $worked = $this->calculator->workedMinutes($entry);
-                $dayTotal = $this->formatMinutes($worked);
-                $monthTotalMinutes += $worked;
+
+                if ($isAbsence) {
+                    // Récup avec durée : heures dans TOTAL ; sinon —.
+                    $dayTotal = $worked > 0 ? $this->formatMinutes($worked) : '—';
+                    $monthTotalMinutes += $worked;
+                } else {
+                    $segments = [];
+                    foreach ($entry->getSegments() as $segment) {
+                        $segments[] = $segment;
+                    }
+                    if (isset($segments[0])) {
+                        $hasMorning = true;
+                        $morningStart = $segments[0]->getStartTime()->format('H:i');
+                        $morningEnd = $segments[0]->getEndTime()->format('H:i');
+                        $morningTotal = $this->formatMinutes(
+                            $this->calculator->segmentMinutes($segments[0]->getStartTime(), $segments[0]->getEndTime()),
+                        );
+                    }
+                    if (isset($segments[1])) {
+                        $hasAfternoon = true;
+                        $afternoonStart = $segments[1]->getStartTime()->format('H:i');
+                        $afternoonEnd = $segments[1]->getEndTime()->format('H:i');
+                        $afternoonTotal = $this->formatMinutes(
+                            $this->calculator->segmentMinutes($segments[1]->getStartTime(), $segments[1]->getEndTime()),
+                        );
+                    }
+                    $pauseMinutes = $entry->getPauseMinutes();
+                    $pause = $pauseMinutes > 0 ? $this->formatMinutes($pauseMinutes) : '';
+                    $dayTotal = $this->formatMinutes($worked);
+                    $monthTotalMinutes += $worked;
+                }
             }
 
-            $emptyDay = !$hasMorning && !$hasAfternoon;
+            $emptyDay = null === $specialLabel && !$hasMorning && !$hasAfternoon;
             $amEmpty = !$emptyDay && !$hasMorning;
             $pmEmpty = !$emptyDay && !$hasAfternoon;
 
@@ -128,31 +139,49 @@ final class TimesheetPdfGenerator
             if ($emptyDay) {
                 $rowClasses[] = 'empty-day';
             }
+            if (null !== $specialLabel) {
+                $rowClasses[] = 'special-day';
+            }
 
             $dateClasses = ['date'];
             if ($isHoliday) {
                 $dateClasses[] = 'holiday';
             }
 
-            $rowsHtml .= \sprintf(
-                '<tr class="%s">'
-                .'<td class="%s">%s</td>'
-                .'%s%s%s'
-                .'%s%s%s'
-                .'%s%s'
-                .'</tr>',
-                implode(' ', $rowClasses),
-                implode(' ', $dateClasses),
-                $this->e($dateLabel),
-                $this->filledCell($morningStart, $amEmpty),
-                $this->filledCell($morningEnd, $amEmpty),
-                $this->filledCell($morningTotal, $amEmpty, true),
-                $this->filledCell($afternoonStart, $pmEmpty),
-                $this->filledCell($afternoonEnd, $pmEmpty),
-                $this->filledCell($afternoonTotal, $pmEmpty, true),
-                $this->filledCell($pause, false, true),
-                $this->filledCell($dayTotal, false, true),
-            );
+            if (null !== $specialLabel) {
+                $rowsHtml .= \sprintf(
+                    '<tr class="%s">'
+                    .'<td class="%s">%s</td>'
+                    .'<td class="special" colspan="7">%s</td>'
+                    .'%s'
+                    .'</tr>',
+                    implode(' ', $rowClasses),
+                    implode(' ', $dateClasses),
+                    $this->e($dateLabel),
+                    $this->e($specialLabel),
+                    $this->filledCell('' !== $dayTotal ? $dayTotal : '—', false, true),
+                );
+            } else {
+                $rowsHtml .= \sprintf(
+                    '<tr class="%s">'
+                    .'<td class="%s">%s</td>'
+                    .'%s%s%s'
+                    .'%s%s%s'
+                    .'%s%s'
+                    .'</tr>',
+                    implode(' ', $rowClasses),
+                    implode(' ', $dateClasses),
+                    $this->e($dateLabel),
+                    $this->filledCell($morningStart, $amEmpty),
+                    $this->filledCell($morningEnd, $amEmpty),
+                    $this->filledCell($morningTotal, $amEmpty, true),
+                    $this->filledCell($afternoonStart, $pmEmpty),
+                    $this->filledCell($afternoonEnd, $pmEmpty),
+                    $this->filledCell($afternoonTotal, $pmEmpty, true),
+                    $this->filledCell($pause, false, true),
+                    $this->filledCell($dayTotal, false, true),
+                );
+            }
         }
 
         $daysInMonth = (int) $end->format('j');
@@ -364,6 +393,18 @@ final class TimesheetPdfGenerator
   }
   table.sheet td.empty {
     background: #cfcfcf;
+  }
+  table.sheet td.special {
+    text-align: center;
+    vertical-align: middle;
+    font-weight: bold;
+    font-size: 9pt;
+    letter-spacing: 0.02em;
+    background: #f3f3f3;
+  }
+  table.sheet tr.sunday td.special {
+    background: #3a3a3a;
+    color: #fff;
   }
   table.sheet tr.sunday td {
     background: #2f2f2f;

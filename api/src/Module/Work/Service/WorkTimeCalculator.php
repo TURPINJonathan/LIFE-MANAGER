@@ -8,11 +8,36 @@ use App\Module\Work\Contract\Service\IGrossToNetEstimator;
 use App\Module\Work\Domain\Entity\Job;
 use App\Module\Work\Domain\Entity\TimeEntry;
 use App\Module\Work\Domain\Entity\WorkPlanEntry;
+use App\Module\Work\Domain\Enum\WorkDayKind;
 
 final class WorkTimeCalculator
 {
     public function __construct(private readonly IGrossToNetEstimator $netEstimator)
     {
+    }
+
+    /** Minutes d’une journée type (contrat ÷ jours ouvrés du masque). */
+    public function contractDayMinutes(Job $job): int
+    {
+        $mask = $job->getWorkDaysMask();
+        $days = 0;
+        for ($bit = 0; $bit < 7; ++$bit) {
+            if ($mask & (1 << $bit)) {
+                ++$days;
+            }
+        }
+
+        return (int) round(max(0, $job->getContractWeeklyMinutes()) / max(1, $days));
+    }
+
+    /** Ligne PDF fusionnée (CP / récup / férié sans créneaux). */
+    public function isClockAbsence(WorkDayKind $kind, int $segmentCount): bool
+    {
+        if ($kind->isSpecialDayRow()) {
+            return true;
+        }
+
+        return WorkDayKind::Ferie === $kind && 0 === $segmentCount;
     }
 
     public function segmentMinutes(\DateTimeImmutable $start, \DateTimeImmutable $end): int
@@ -45,6 +70,17 @@ final class WorkTimeCalculator
 
     public function workedMinutes(TimeEntry $entry): int
     {
+        $kind = $entry->getDayKind();
+        if (WorkDayKind::Cp === $kind) {
+            return 0;
+        }
+        if (WorkDayKind::Recup === $kind) {
+            return max(0, $entry->getWorkedMinutesOverride() ?? 0);
+        }
+        if (WorkDayKind::Ferie === $kind && 0 === $entry->getSegments()->count()) {
+            return 0;
+        }
+
         return $this->minutesFromSegments(
             $entry->getSegments(),
             $entry->getPauseMinutes(),
@@ -54,7 +90,44 @@ final class WorkTimeCalculator
 
     public function plannedMinutes(WorkPlanEntry $entry): int
     {
+        $kind = $entry->getDayKind();
+        if (WorkDayKind::Cp === $kind) {
+            return 0;
+        }
+        if (WorkDayKind::Recup === $kind) {
+            return max(0, $entry->getPlannedMinutesOverride() ?? 0);
+        }
+        if (WorkDayKind::Ferie === $kind && 0 === $entry->getSegments()->count()) {
+            return 0;
+        }
+
         return $this->minutesFromSegments($entry->getSegments(), $entry->getPauseMinutes());
+    }
+
+    public function creditedWorkedMinutes(TimeEntry $entry): int
+    {
+        $worked = $this->workedMinutes($entry);
+        if ($worked > 0) {
+            return $worked;
+        }
+        if ($this->isClockAbsence($entry->getDayKind(), $entry->getSegments()->count())) {
+            return $this->contractDayMinutes($entry->getJob());
+        }
+
+        return 0;
+    }
+
+    public function creditedPlannedMinutes(WorkPlanEntry $entry): int
+    {
+        $planned = $this->plannedMinutes($entry);
+        if ($planned > 0) {
+            return $planned;
+        }
+        if ($this->isClockAbsence($entry->getDayKind(), $entry->getSegments()->count())) {
+            return $this->contractDayMinutes($entry->getJob());
+        }
+
+        return 0;
     }
 
     /**
@@ -62,6 +135,7 @@ final class WorkTimeCalculator
      *
      * @return array{
      *   workedMinutes: int,
+     *   creditedMinutes: int,
      *   contractWeeklyMinutes: int,
      *   regularMinutes: int,
      *   overtimeMinutes: int,
@@ -78,51 +152,18 @@ final class WorkTimeCalculator
      */
     public function summarize(Job $job, array $entries, ?int $periodDays = null): array
     {
-        $worked = 0;
+        $clock = 0;
+        $credited = 0;
         foreach ($entries as $entry) {
-            $worked += $this->workedMinutes($entry);
+            $clock += $this->workedMinutes($entry);
+            $credited += $this->creditedWorkedMinutes($entry);
         }
 
-        $contract = max(0, $job->getContractWeeklyMinutes());
-        // Pour une période arbitraire, le « contrat » de référence reste hebdo ;
-        // les stats semaine passent le contrat tel quel ; pour un mois on multiplie côté manager.
-        $overtime = max(0, $worked - $contract);
-        $regular = $worked - $overtime;
+        $summary = $this->summarizeTotalMinutes($job, $clock, $credited, max(0, $job->getContractWeeklyMinutes()), $periodDays);
+        $summary['contractWeeklyMinutes'] = max(0, $job->getContractWeeklyMinutes());
+        unset($summary['contractMinutes']);
 
-        $threshold = $job->getOvertimeThresholdWeeklyMinutes();
-        $ot1 = $overtime;
-        $ot2 = 0;
-        if (null !== $threshold && $threshold > $contract && $worked > $threshold) {
-            $ot1 = max(0, $threshold - $contract);
-            $ot2 = max(0, $worked - $threshold);
-        }
-
-        $hourly = max(0, $job->getGrossHourlyRateCents());
-        $rate1 = max(0, $job->getOvertimeRateBps());
-        $rate2 = $job->getOvertimeRate2Bps() ?? $rate1;
-
-        $gross = (int) round($regular * $hourly / 60)
-            + (int) round($ot1 * $hourly * $rate1 / 60 / 10000)
-            + (int) round($ot2 * $hourly * $rate2 / 60 / 10000);
-
-        $fixed = $this->proratedFixedDeductions($job, $periodDays);
-        $net = $this->netEstimator->estimateFromGross($job, $gross, $fixed);
-
-        return [
-            'workedMinutes'                 => $worked,
-            'contractWeeklyMinutes'         => $contract,
-            'regularMinutes'                => $regular,
-            'overtimeMinutes'               => $overtime,
-            'overtime1Minutes'              => $ot1,
-            'overtime2Minutes'              => $ot2,
-            'estimatedGrossCents'           => $net['estimatedGrossCents'],
-            'estimatedNetBeforeTaxCents'    => $net['estimatedNetBeforeTaxCents'],
-            'estimatedPasCents'             => $net['estimatedPasCents'],
-            'estimatedFixedDeductionsCents' => $net['estimatedFixedDeductionsCents'],
-            'estimatedNetPayableCents'      => $net['estimatedNetPayableCents'],
-            'employeeContributionRateBps'   => $net['employeeContributionRateBps'],
-            'pasRateBps'                    => $net['pasRateBps'],
-        ];
+        return $summary;
     }
 
     /**
@@ -138,12 +179,14 @@ final class WorkTimeCalculator
         int $contractBudgetMinutes,
         ?int $periodDays = null,
     ): array {
-        $worked = 0;
+        $clock = 0;
+        $credited = 0;
         foreach ($entries as $entry) {
-            $worked += $this->workedMinutes($entry);
+            $clock += $this->workedMinutes($entry);
+            $credited += $this->creditedWorkedMinutes($entry);
         }
 
-        return $this->summarizeTotalMinutes($job, $worked, $contractBudgetMinutes, $periodDays);
+        return $this->summarizeTotalMinutes($job, $clock, $credited, $contractBudgetMinutes, $periodDays);
     }
 
     /**
@@ -157,27 +200,33 @@ final class WorkTimeCalculator
         int $contractBudgetMinutes,
         ?int $periodDays = null,
     ): array {
-        $planned = 0;
+        $clock = 0;
+        $credited = 0;
         foreach ($entries as $entry) {
-            $planned += $this->plannedMinutes($entry);
+            $clock += $this->plannedMinutes($entry);
+            $credited += $this->creditedPlannedMinutes($entry);
         }
 
-        return $this->summarizeTotalMinutes($job, $planned, $contractBudgetMinutes, $periodDays);
+        return $this->summarizeTotalMinutes($job, $clock, $credited, $contractBudgetMinutes, $periodDays);
     }
 
     /**
+     * Estimation / HS / sous-heures basées sur les minutes créditées ; workedMinutes = pointeuse.
+     *
      * @return array<string, int>
      */
     public function summarizeTotalMinutes(
         Job $job,
-        int $worked,
+        int $clockMinutes,
+        int $creditedMinutes,
         int $contractBudgetMinutes,
         ?int $periodDays = null,
     ): array {
         $contract = max(0, $contractBudgetMinutes);
-        $worked = max(0, $worked);
-        $overtime = max(0, $worked - $contract);
-        $regular = $worked - $overtime;
+        $clock = max(0, $clockMinutes);
+        $credited = max(0, $creditedMinutes);
+        $overtime = max(0, $credited - $contract);
+        $regular = $credited - $overtime;
 
         $weeklyContract = max(0, $job->getContractWeeklyMinutes());
         $thresholdWeekly = $job->getOvertimeThresholdWeeklyMinutes();
@@ -187,9 +236,9 @@ final class WorkTimeCalculator
             $extraBand = $thresholdWeekly - $weeklyContract;
             $ratio = $contract / $weeklyContract;
             $periodThreshold = (int) round($weeklyContract * $ratio) + (int) round($extraBand * $ratio);
-            if ($worked > $periodThreshold) {
+            if ($credited > $periodThreshold) {
                 $ot1 = max(0, $periodThreshold - $contract);
-                $ot2 = max(0, $worked - $periodThreshold);
+                $ot2 = max(0, $credited - $periodThreshold);
             }
         }
 
@@ -205,7 +254,8 @@ final class WorkTimeCalculator
         $net = $this->netEstimator->estimateFromGross($job, $gross, $fixed);
 
         return [
-            'workedMinutes'                 => $worked,
+            'workedMinutes'                 => $clock,
+            'creditedMinutes'               => $credited,
             'contractMinutes'               => $contract,
             'regularMinutes'                => $regular,
             'overtimeMinutes'               => $overtime,

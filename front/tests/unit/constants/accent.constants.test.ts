@@ -12,6 +12,8 @@ describe('resolveAccent', () => {
     expect(resolveAccent('/comptes')).toBe(APP_ACCENT.accounts);
     expect(resolveAccent('/comptes/nouveau')).toBe(APP_ACCENT.accounts);
     expect(resolveAccent('/travail')).toBe(APP_ACCENT.work);
+    expect(resolveAccent('/sport')).toBe(APP_ACCENT.sport);
+    expect(resolveAccent('/sport/corps')).toBe(APP_ACCENT.sport);
     expect(resolveAccent('/parametres')).toBe(APP_ACCENT.settings);
   });
 
