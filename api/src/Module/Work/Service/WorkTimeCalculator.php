@@ -16,7 +16,7 @@ final class WorkTimeCalculator
     {
     }
 
-    /** Minutes d’une journée type (contrat ÷ jours ouvrés du masque). */
+    /** Minutes d’une journée moyenne (contrat ÷ jours ouvrés du masque). Fallback sans semaine type. */
     public function contractDayMinutes(Job $job): int
     {
         $mask = $job->getWorkDaysMask();
@@ -28,6 +28,41 @@ final class WorkTimeCalculator
         }
 
         return (int) round(max(0, $job->getContractWeeklyMinutes()) / max(1, $days));
+    }
+
+    /**
+     * Heures habituelles du jour (semaine type), comme en paie.
+     * Sans semaine type → moyenne contrat / masque.
+     */
+    public function typicalDayMinutes(Job $job, \DateTimeImmutable $date): int
+    {
+        $template = $job->getWeekTemplate();
+        if (null === $template) {
+            return $this->contractDayMinutes($job);
+        }
+
+        $bit = $this->mondayBasedBit($date);
+        $day = $template[$bit] ?? null;
+        if (null === $day || !($day['enabled'] ?? false)) {
+            return 0;
+        }
+
+        $pause = max(0, (int) ($day['pauseMinutes'] ?? 0));
+        $gross = 0;
+        foreach ($day['segments'] ?? [] as $segment) {
+            if (!\is_array($segment) || !isset($segment['start'], $segment['end'])
+                || !\is_string($segment['start']) || !\is_string($segment['end'])) {
+                continue;
+            }
+            $start = \DateTimeImmutable::createFromFormat('H:i', $segment['start']);
+            $end = \DateTimeImmutable::createFromFormat('H:i', $segment['end']);
+            if (false === $start || false === $end) {
+                continue;
+            }
+            $gross += $this->segmentMinutes($start, $end);
+        }
+
+        return max(0, $gross - $pause);
     }
 
     /** Ligne PDF fusionnée (CP / récup / férié sans créneaux). */
@@ -111,7 +146,7 @@ final class WorkTimeCalculator
             return $worked;
         }
         if ($this->isClockAbsence($entry->getDayKind(), $entry->getSegments()->count())) {
-            return $this->contractDayMinutes($entry->getJob());
+            return $this->typicalDayMinutes($entry->getJob(), $entry->getWorkDate());
         }
 
         return 0;
@@ -124,7 +159,7 @@ final class WorkTimeCalculator
             return $planned;
         }
         if ($this->isClockAbsence($entry->getDayKind(), $entry->getSegments()->count())) {
-            return $this->contractDayMinutes($entry->getJob());
+            return $this->typicalDayMinutes($entry->getJob(), $entry->getWorkDate());
         }
 
         return 0;

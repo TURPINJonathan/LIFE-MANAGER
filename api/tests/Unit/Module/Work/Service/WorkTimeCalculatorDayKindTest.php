@@ -49,9 +49,49 @@ final class WorkTimeCalculatorDayKindTest extends TestCase
         $this->job->setWorkDaysMask(31); // lun–ven → 7h / jour
     }
 
+    /**
+     * @return list<array{enabled: bool, segments: list<array{start: string, end: string}>, pauseMinutes: int}>
+     */
+    private function weekTemplateEightHourWeekdays(): array
+    {
+        $weekday = [
+            'enabled'      => true,
+            'segments'     => [
+                ['start' => '08:00', 'end' => '12:00'],
+                ['start' => '13:00', 'end' => '17:00'],
+            ],
+            'pauseMinutes' => 0,
+        ];
+        $saturday = [
+            'enabled'      => true,
+            'segments'     => [
+                ['start' => '08:00', 'end' => '12:00'],
+            ],
+            'pauseMinutes' => 15,
+        ];
+        $sunday = ['enabled' => false, 'segments' => [], 'pauseMinutes' => 0];
+
+        return [$weekday, $weekday, $weekday, $weekday, $weekday, $saturday, $sunday];
+    }
+
     public function testContractDayMinutes(): void
     {
         self::assertSame(420, $this->calculator->contractDayMinutes($this->job));
+    }
+
+    public function testTypicalDayMinutesFallsBackWithoutTemplate(): void
+    {
+        // 2026-11-10 = mardi
+        self::assertSame(420, $this->calculator->typicalDayMinutes($this->job, new \DateTimeImmutable('2026-11-10')));
+    }
+
+    public function testTypicalDayMinutesUsesWeekTemplate(): void
+    {
+        $this->job->setWeekTemplate($this->weekTemplateEightHourWeekdays());
+
+        self::assertSame(480, $this->calculator->typicalDayMinutes($this->job, new \DateTimeImmutable('2026-11-10'))); // mar
+        self::assertSame(225, $this->calculator->typicalDayMinutes($this->job, new \DateTimeImmutable('2026-11-14'))); // sam
+        self::assertSame(0, $this->calculator->typicalDayMinutes($this->job, new \DateTimeImmutable('2026-11-15')));   // dim
     }
 
     public function testCpCountsAsZeroWorkedButCreditsDay(): void
@@ -61,6 +101,26 @@ final class WorkTimeCalculatorDayKindTest extends TestCase
 
         self::assertSame(0, $this->calculator->workedMinutes($entry));
         self::assertSame(420, $this->calculator->creditedWorkedMinutes($entry));
+    }
+
+    public function testAbsenceKindsCreditTemplateDayMinutes(): void
+    {
+        $this->job->setWeekTemplate($this->weekTemplateEightHourWeekdays());
+
+        foreach ([WorkDayKind::Cp, WorkDayKind::Recup, WorkDayKind::Ferie] as $kind) {
+            $weekday = new TimeEntry($this->job, new \DateTimeImmutable('2026-11-11')); // mercredi
+            $weekday->setDayKind($kind);
+            self::assertSame(0, $this->calculator->workedMinutes($weekday), $kind->value);
+            self::assertSame(480, $this->calculator->creditedWorkedMinutes($weekday), $kind->value);
+
+            $saturday = new TimeEntry($this->job, new \DateTimeImmutable('2026-11-14'));
+            $saturday->setDayKind($kind);
+            self::assertSame(225, $this->calculator->creditedWorkedMinutes($saturday), $kind->value.' saturday');
+
+            $sunday = new TimeEntry($this->job, new \DateTimeImmutable('2026-11-15'));
+            $sunday->setDayKind($kind);
+            self::assertSame(0, $this->calculator->creditedWorkedMinutes($sunday), $kind->value.' sunday');
+        }
     }
 
     public function testRecupWithDurationCountsWorkedHours(): void

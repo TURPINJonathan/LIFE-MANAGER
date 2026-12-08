@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react';
+
 import { Button, Dialog, FormField, Icon, IconButton } from '@components';
 import { BUTTON_VARIANT, DIALOG_SIZE, FIELD_CONTROL_CLASSES, ICON_BUTTON_VARIANT } from '@constants';
 import type { TimeSegmentInput, TimeShortcut, WorkDayKind } from '@app-types';
@@ -70,18 +72,69 @@ function laneMinutes(draft: DayLaneDraft): number {
   return segmentSpanMinutes(draft.segments, draft.pauseMinutes);
 }
 
-function hoursInputValue(minutes: number | null): string {
+function hoursFromMinutes(minutes: number | null | undefined): string {
   if (minutes == null || minutes <= 0) return '';
   const hours = minutes / 60;
-  return Number.isInteger(hours) ? String(hours) : hours.toFixed(2).replace(/\.?0+$/, '').replace('.', ',');
+  return Number.isInteger(hours) ? String(hours) : String(Number(hours.toFixed(2))).replace('.', ',');
 }
 
 function parseHoursToMinutes(raw: string): number | null {
   const normalized = raw.trim().replace(',', '.');
-  if (!normalized) return null;
+  if (!normalized || normalized === '.') return null;
   const value = Number(normalized);
   if (!Number.isFinite(value) || value < 0) return null;
   return Math.round(value * 60);
+}
+
+function RecupDurationField({
+  id,
+  minutes,
+  onChangeMinutes,
+}: {
+  id: string;
+  minutes: number | null;
+  onChangeMinutes: (minutes: number | null) => void;
+}) {
+  const [raw, setRaw] = useState(() => hoursFromMinutes(minutes));
+
+  useEffect(() => {
+    setRaw(hoursFromMinutes(minutes));
+  }, [minutes]);
+
+  return (
+    <FormField label="Durée en heures" htmlFor={id}>
+      <input
+        id={id}
+        type="text"
+        inputMode="decimal"
+        autoComplete="off"
+        className={cn(FIELD_CONTROL_CLASSES, 'text-title font-semibold tabular-nums')}
+        placeholder="ex. 8 ou 3,5"
+        value={raw}
+        onChange={(e) => {
+          const next = e.target.value;
+          setRaw(next);
+          if (next.trim() === '') {
+            onChangeMinutes(null);
+            return;
+          }
+          // Ne parse que si la saisie est un nombre complet (autorise "3," en cours).
+          if (/^\d+([.,]\d*)?$/.test(next.trim())) {
+            const endsWithSep = /[.,]$/.test(next.trim());
+            if (!endsWithSep) onChangeMinutes(parseHoursToMinutes(next));
+          }
+        }}
+        onBlur={() => {
+          const parsed = parseHoursToMinutes(raw);
+          onChangeMinutes(parsed);
+          setRaw(hoursFromMinutes(parsed));
+        }}
+      />
+      <p className="mt-1 text-[11px] text-fg-muted">
+        Optionnel — apparaît dans la colonne TOTAL du PDF. Sans durée, estimation = journée type.
+      </p>
+    </FormField>
+  );
 }
 
 function applyDayKind(draft: DayLaneDraft, dayKind: WorkDayKind): DayLaneDraft {
@@ -167,30 +220,30 @@ function LaneEditor({
       />
 
       {blocked ? (
-        <div className="flex flex-col gap-3 rounded-control border border-border-subtle bg-subtle/60 px-3 py-3">
-          <p className="text-control text-fg-secondary">
-            {draft.dayKind === 'cp'
-              ? 'Congés payés — pas d’horaires à saisir. Compté comme une journée type pour l’estimation.'
-              : 'Récupération — saisis une durée optionnelle (sinon journée type pour l’estimation). Affichée dans le TOTAL du PDF.'}
-          </p>
+        <div className="flex flex-col gap-3 rounded-control border border-border-subtle bg-page p-3 dark:bg-elevated">
           {draft.dayKind === 'recup' ? (
-            <FormField label="Durée (heures, optionnel)" htmlFor={`${idPrefix}-duration`}>
-              <input
+            <>
+              <RecupDurationField
                 id={`${idPrefix}-duration`}
-                type="text"
-                inputMode="decimal"
-                className={FIELD_CONTROL_CLASSES}
-                placeholder="ex. 7 ou 3,5"
-                value={hoursInputValue(draft.durationMinutes)}
-                onChange={(e) =>
-                  onChange({
-                    ...draft,
-                    durationMinutes: parseHoursToMinutes(e.target.value),
-                  })
-                }
+                minutes={draft.durationMinutes ?? null}
+                onChangeMinutes={(durationMinutes) => onChange({ ...draft, durationMinutes })}
               />
-            </FormField>
-          ) : null}
+              {(draft.durationMinutes ?? 0) > 0 ? (
+                <p className="text-control tabular-nums text-fg-secondary">
+                  Total PDF :{' '}
+                  <strong className="text-fg-primary">{formatMinutes(draft.durationMinutes ?? 0)}</strong>
+                </p>
+              ) : (
+                <p className="text-[11px] text-fg-muted">
+                  Sans durée, la récup compte comme une journée type pour l’estimation (TOTAL PDF = —).
+                </p>
+              )}
+            </>
+          ) : (
+            <p className="text-control text-fg-secondary">
+              Congés payés — pas d’horaires à saisir. Compté comme une journée type pour l’estimation.
+            </p>
+          )}
           <FormField label="Notes" htmlFor={`${idPrefix}-notes-abs`}>
             <input
               id={`${idPrefix}-notes-abs`}
@@ -200,12 +253,6 @@ function LaneEditor({
               placeholder="Optionnel"
             />
           </FormField>
-          {draft.dayKind === 'recup' && (draft.durationMinutes ?? 0) > 0 ? (
-            <p className="text-control tabular-nums text-fg-secondary">
-              Total :{' '}
-              <strong className="text-fg-primary">{formatMinutes(draft.durationMinutes ?? 0)}</strong>
-            </p>
-          ) : null}
         </div>
       ) : (
         <>
