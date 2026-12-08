@@ -100,6 +100,12 @@ export type ForecastLine = {
   flow: 'credit' | 'debit' | null;
   scheduledDay: number | null;
   position: number;
+  merchantId: string | null;
+  merchantName: string | null;
+  merchantColor: string | null;
+  merchantIcon: string | null;
+  merchantHasImage: boolean;
+  merchantImageUrl: string | null;
 };
 
 export type MonthlyForecast = {
@@ -116,6 +122,7 @@ export type ForecastLineInput = {
   plannedAmountCents: number;
   flow?: 'credit' | 'debit' | null;
   scheduledDay?: number | null;
+  merchantId?: string | null;
 };
 
 export type ForecastStatsCategory = {
@@ -134,6 +141,12 @@ export type ForecastStatsCategory = {
   remainingCents: number;
   consumptionPercent: number;
   overBudget: boolean;
+  merchantId: string | null;
+  merchantName: string | null;
+  merchantColor: string | null;
+  merchantIcon: string | null;
+  merchantHasImage: boolean;
+  merchantImageUrl: string | null;
 };
 
 export type ForecastTimelinePoint = {
@@ -148,12 +161,19 @@ export type ForecastTimelinePoint = {
     categoryName: string;
     categoryColor: string;
     amountCents: number;
+    merchantId?: string | null;
+    merchantName?: string | null;
+    merchantColor?: string | null;
+    merchantIcon?: string | null;
+    merchantHasImage?: boolean;
+    merchantImageUrl?: string | null;
   }>;
 };
 
 export type ForecastStatsPreviousLine = {
   plannedAmountCents: number;
   scheduledDay: number | null;
+  merchantId: string | null;
 };
 
 export type ForecastStatsPreviousCategory = {

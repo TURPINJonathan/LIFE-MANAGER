@@ -1,5 +1,6 @@
 import { Button, Dialog, Icon, IconButton, Typography } from '@components';
 import { BUTTON_VARIANT, DIALOG_SIZE, ICON_BUTTON_VARIANT } from '@constants';
+import { MerchantVisual } from '@merchants';
 import type { ForecastLine } from '@app-types';
 import { cn, formatCents } from '@utils';
 
@@ -91,13 +92,34 @@ export function ForecastCategoryDialog({
                 <span className="inline-flex min-w-[3rem] justify-center rounded-full bg-subtle px-2 py-0.5 text-[11px] font-medium tabular-nums text-fg-muted">
                   {line.scheduledDay !== null ? `J${line.scheduledDay}` : '—'}
                 </span>
+                {line.merchantId && line.merchantName && line.merchantColor ? (
+                  <MerchantVisual
+                    name={line.merchantName}
+                    color={line.merchantColor}
+                    icon={line.merchantIcon}
+                    imageUrl={line.merchantImageUrl}
+                    className="size-6 shrink-0"
+                    iconClassName="text-[13px]!"
+                    showNativeTitle={false}
+                  />
+                ) : null}
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => onEditLine(line.id)}
-                  className="min-w-0 flex-1 cursor-pointer text-left text-control font-semibold tabular-nums text-fg-primary hover:text-accent"
+                  className="min-w-0 flex-1 cursor-pointer text-left hover:text-accent"
                 >
-                  {formatCents(line.plannedAmountCents)}
+                  {line.merchantName ? (
+                    <span className="block truncate text-control font-medium text-fg-primary">{line.merchantName}</span>
+                  ) : null}
+                  <span
+                    className={cn(
+                      'block font-semibold tabular-nums',
+                      line.merchantName ? 'text-[11px] text-fg-muted' : 'text-control text-fg-primary',
+                    )}
+                  >
+                    {formatCents(line.plannedAmountCents)}
+                  </span>
                 </button>
                 <IconButton
                   variant={ICON_BUTTON_VARIANT.ghost}

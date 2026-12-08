@@ -167,8 +167,11 @@ export const NAV_ICON_BOX_INACTIVE = 'group-hover:bg-subtle';
 
 export const POPOVER_PLACEMENT = {
   rightStart: 'right-start',
+  leftStart: 'left-start',
   bottomEnd: 'bottom-end',
   bottomStart: 'bottom-start',
+  topEnd: 'top-end',
+  topStart: 'top-start',
 } as const;
 
 export const POPOVER_OFFSET = 8;

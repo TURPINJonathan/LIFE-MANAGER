@@ -15,6 +15,8 @@ use App\Module\Account\Repository\TransactionRepository;
 use App\Module\Category\Domain\Entity\Category;
 use App\Module\Category\Domain\Enum\CategoryKind;
 use App\Module\Category\Service\CategoryManager;
+use App\Module\Merchant\Domain\Entity\Merchant;
+use App\Module\Merchant\Service\MerchantManager;
 use App\Module\Security\Contract\Service\ICurrentUserAccessor;
 use Symfony\Component\Uid\Uuid;
 
@@ -24,6 +26,7 @@ final class ForecastManager
         private readonly MonthlyForecastRepository $forecasts,
         private readonly AccountManager $accounts,
         private readonly CategoryManager $categories,
+        private readonly MerchantManager $merchants,
         private readonly TransactionRepository $transactions,
         private readonly BalanceCalculator $balances,
         private readonly ICurrentUserAccessor $users,
@@ -43,7 +46,7 @@ final class ForecastManager
     }
 
     /**
-     * @param array{yearMonth: string, lines?: list<array{categoryId: string, plannedAmountCents: int, flow?: ?string, scheduledDay?: ?int}>} $data
+     * @param array{yearMonth: string, lines?: list<array{categoryId: string, plannedAmountCents: int, flow?: ?string, scheduledDay?: ?int, merchantId?: ?string}>} $data
      *
      * @return array<string, mixed>
      */
@@ -97,6 +100,7 @@ final class ForecastManager
                 $line->getFlow(),
                 $position++,
                 $line->getScheduledDay(),
+                $line->getMerchant(),
             );
         }
         $this->forecasts->save($forecast);
@@ -105,7 +109,7 @@ final class ForecastManager
     }
 
     /**
-     * @param array{lines: list<array{categoryId: string, plannedAmountCents: int, flow?: ?string, scheduledDay?: ?int}>} $data
+     * @param array{lines: list<array{categoryId: string, plannedAmountCents: int, flow?: ?string, scheduledDay?: ?int, merchantId?: ?string}>} $data
      *
      * @return array<string, mixed>
      */
@@ -671,7 +675,7 @@ final class ForecastManager
                 $consumptionPercent = $plannedAbs > 0 ? (int) round(($lineActualAbs / $plannedAbs) * 100) : ($lineActualAbs > 0 ? 100 : 0);
                 $overBudget = $isExpense && $lineActualAbs > $plannedAbs;
 
-                $categoryRows[] = [
+                $categoryRows[] = array_merge([
                     'lineId'             => (string) $line->getId(),
                     'categoryId'         => $catId,
                     'categoryName'       => $cat->getName(),
@@ -688,7 +692,7 @@ final class ForecastManager
                     'consumptionPercent' => $consumptionPercent,
                     'overBudget'         => $overBudget,
                     'isExpense'          => $isExpense,
-                ];
+                ], $this->merchantFields($line->getMerchant()));
             }
         }
 
@@ -840,13 +844,14 @@ final class ForecastManager
                 $cat = $line->getCategory();
                 $signed = AmountFromCategory::signedCents($cat, $line->getPlannedAmountCents(), $line->getFlow(), true);
                 $day = $line->getScheduledDay();
-                $event = [
+                $merchant = $line->getMerchant();
+                $event = array_merge([
                     'kind'          => 'planned',
                     'label'         => $cat->getName(),
                     'categoryName'  => $cat->getName(),
                     'categoryColor' => $cat->getColor(),
                     'amountCents'   => $signed,
-                ];
+                ], $this->merchantFields($merchant));
                 if (null === $day) {
                     // Flexible : pas d’événement daté — lissé sur le mois (courbe budget).
                     $unscheduledPlanned += $signed;
@@ -967,7 +972,7 @@ final class ForecastManager
     }
 
     /**
-     * @param list<array{categoryId: string, plannedAmountCents: int, flow?: ?string, scheduledDay?: ?int|mixed}> $lines
+     * @param list<array<string, mixed>> $lines
      */
     private function applyLines(MonthlyForecast $forecast, array $lines): void
     {
@@ -985,8 +990,55 @@ final class ForecastManager
                 $flow = null;
             }
             $scheduledDay = $this->normalizeScheduledDay($row['scheduledDay'] ?? null, $index);
-            new ForecastLine($forecast, $category, $amount, $flow, $position++, $scheduledDay);
+            $merchantId = isset($row['merchantId']) && \is_string($row['merchantId']) ? $row['merchantId'] : null;
+            $merchant = null !== $scheduledDay ? $this->resolveMerchant($merchantId) : null;
+            new ForecastLine($forecast, $category, $amount, $flow, $position++, $scheduledDay, $merchant);
         }
+    }
+
+    private function resolveMerchant(?string $merchantId): ?Merchant
+    {
+        if (null === $merchantId || '' === trim($merchantId)) {
+            return null;
+        }
+
+        return $this->merchants->requireOwnedEntity($merchantId);
+    }
+
+    /**
+     * @return array{
+     *   merchantId: ?string,
+     *   merchantName: ?string,
+     *   merchantColor: ?string,
+     *   merchantIcon: ?string,
+     *   merchantHasImage: bool,
+     *   merchantImageUrl: ?string
+     * }
+     */
+    private function merchantFields(?Merchant $merchant): array
+    {
+        if (null === $merchant) {
+            return [
+                'merchantId'       => null,
+                'merchantName'     => null,
+                'merchantColor'    => null,
+                'merchantIcon'     => null,
+                'merchantHasImage' => false,
+                'merchantImageUrl' => null,
+            ];
+        }
+
+        $merchantId = (string) $merchant->getId();
+        $hasImage = $merchant->hasImage();
+
+        return [
+            'merchantId'       => $merchantId,
+            'merchantName'     => $merchant->getName(),
+            'merchantColor'    => $merchant->getColor(),
+            'merchantIcon'     => $merchant->getIcon(),
+            'merchantHasImage' => $hasImage,
+            'merchantImageUrl' => $hasImage ? '/api/merchants/'.$merchantId.'/image' : null,
+        ];
     }
 
     private function normalizeScheduledDay(mixed $raw, int $lineIndex): ?int
@@ -1041,7 +1093,7 @@ final class ForecastManager
         $prevTx = $this->transactions->listForSubAccountBetween($sub, $prevFrom, $prevTo);
         $prevForecast = $this->forecasts->findForSubAccountMonth($sub, $prevYm);
 
-        /** @var array<string, array{category: Category, flow: ?string, isExpense: bool, actualSigned: int, plannedAbs: int, plannedSigned: int, lines: list<array{plannedAmountCents: int, scheduledDay: ?int}>}> $byKey */
+        /** @var array<string, array{category: Category, flow: ?string, isExpense: bool, actualSigned: int, plannedAbs: int, plannedSigned: int, lines: list<array{plannedAmountCents: int, scheduledDay: ?int, merchantId: ?string}>}> $byKey */
         $byKey = [];
 
         foreach ($prevTx as $tx) {
@@ -1086,9 +1138,11 @@ final class ForecastManager
                 }
                 $byKey[$key]['plannedAbs'] += $line->getPlannedAmountCents();
                 $byKey[$key]['plannedSigned'] += $signed;
+                $merchant = $line->getMerchant();
                 $byKey[$key]['lines'][] = [
                     'plannedAmountCents' => $line->getPlannedAmountCents(),
                     'scheduledDay'       => $line->getScheduledDay(),
+                    'merchantId'         => null !== $merchant ? (string) $merchant->getId() : null,
                 ];
             }
         }
@@ -1334,7 +1388,7 @@ final class ForecastManager
         $lines = [];
         foreach ($forecast->getLines() as $line) {
             $cat = $line->getCategory();
-            $lines[] = [
+            $lines[] = array_merge([
                 'id'                 => (string) $line->getId(),
                 'categoryId'         => (string) $cat->getId(),
                 'categoryName'       => $cat->getName(),
@@ -1345,7 +1399,7 @@ final class ForecastManager
                 'flow'               => $line->getFlow(),
                 'scheduledDay'       => $line->getScheduledDay(),
                 'position'           => $line->getPosition(),
-            ];
+            ], $this->merchantFields($line->getMerchant()));
         }
 
         return [

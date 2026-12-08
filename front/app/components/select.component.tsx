@@ -12,7 +12,7 @@ import {
   TABLET_MEDIA_QUERY,
 } from '@constants';
 import { useDismissiblePanel, useMediaQuery } from '@hooks';
-import type { SelectOption } from '@app-types';
+import type { PopoverPlacement, SelectOption } from '@app-types';
 import { cn, normalizeSearch } from '@utils';
 
 type SelectCreateOption = {
@@ -36,6 +36,8 @@ type SelectProps = {
   /** Champ de recherche en tête du panneau (défaut : true). */
   searchable?: boolean;
   searchPlaceholder?: string;
+  /** Placement du panneau desktop (défaut : bottom-start). */
+  placement?: PopoverPlacement;
 };
 
 type OptionListProps = {
@@ -184,6 +186,7 @@ export function Select({
   value,
   searchable = true,
   searchPlaceholder = 'Rechercher…',
+  placement = POPOVER_PLACEMENT.bottomStart,
 }: SelectProps) {
   const generatedId = useId();
   const fieldId = id ?? generatedId;
@@ -272,8 +275,11 @@ export function Select({
     />
   );
 
+  const sidePlacement =
+    placement === POPOVER_PLACEMENT.leftStart || placement === POPOVER_PLACEMENT.rightStart;
+
   const panelBody = (
-    <div className="flex min-h-0 flex-col gap-2">
+    <div className="flex min-h-0 flex-1 flex-col gap-2">
       {searchable ? (
         <div className="relative shrink-0">
           <Icon
@@ -298,7 +304,14 @@ export function Select({
           />
         </div>
       ) : null}
-      <div className="min-h-0 max-h-[min(50dvh,22rem)] overflow-y-auto">{optionList}</div>
+      <div
+        className={cn(
+          'min-h-0 flex-1 overflow-y-auto',
+          sidePlacement ? 'max-h-none' : 'max-h-[min(50dvh,22rem)]',
+        )}
+      >
+        {optionList}
+      </div>
     </div>
   );
 
@@ -332,10 +345,20 @@ export function Select({
           isOpen={isOpen}
           onClose={close}
           anchorRef={triggerRef}
-          placement={POPOVER_PLACEMENT.bottomStart}
+          placement={placement}
+          matchAnchorWidth={
+            placement === POPOVER_PLACEMENT.bottomStart || placement === POPOVER_PLACEMENT.topStart
+          }
           label={panelLabel}
         >
-          <div className="min-w-[min(100vw-2rem,20rem)] p-1">{panelBody}</div>
+          <div
+            className={cn(
+              'flex min-h-0 flex-1 flex-col p-1',
+              sidePlacement ? 'min-w-[min(100vw-2rem,22rem)]' : 'min-w-[min(100vw-2rem,20rem)]',
+            )}
+          >
+            {panelBody}
+          </div>
         </Popover>
       ) : (
         <Dialog isOpen={isOpen} onClose={close} title={panelLabel}>

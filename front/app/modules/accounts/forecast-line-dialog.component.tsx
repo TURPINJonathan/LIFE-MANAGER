@@ -1,9 +1,10 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 
 import { Button, ChoiceCards, Dialog, FormField, Icon, Select, TpeAmountInput } from '@components';
-import { BUTTON_VARIANT, DIALOG_SIZE } from '@constants';
-import type { Category, ForecastLine, ForecastStatsPreviousCategory } from '@app-types';
+import { BUTTON_VARIANT, DIALOG_SIZE, POPOVER_PLACEMENT } from '@constants';
+import { MerchantQuickCreate } from '@merchants';
+import type { Category, ForecastLine, ForecastStatsPreviousCategory, Merchant } from '@app-types';
 import { cn, formatCents, parseEurosToCents } from '@utils';
 
 import {
@@ -15,6 +16,7 @@ import {
   type BudgetTone,
 } from './forecast-budget.utils';
 import { ForecastProgressTrack } from './forecast-progress.component';
+import { buildMerchantSelectOptions, favoriteMerchantIdForCategory } from './merchant-select-options';
 import { MonthDayPicker } from './month-day-picker.component';
 
 export type ForecastLineFormValues = {
@@ -22,6 +24,7 @@ export type ForecastLineFormValues = {
   amount: string;
   flow: 'credit' | 'debit';
   scheduledDay: number | null;
+  merchantId: string;
 };
 
 export type ForecastLineEditContext = {
@@ -42,6 +45,7 @@ type ForecastLineDialogProps = {
   tone: BudgetTone;
   title: string;
   categories: Category[];
+  merchants: Merchant[];
   daysInMonth?: number;
   busy?: boolean;
   initial: ForecastLineFormValues;
@@ -54,6 +58,7 @@ type ForecastLineDialogProps = {
   onSubmitAndContinue?: (values: ForecastLineFormValues) => void | Promise<void>;
   onDelete?: () => void | Promise<void>;
   onCreateCategory?: () => void;
+  onMerchantCreated?: (merchant: Merchant) => void;
 };
 
 export function ForecastLineDialog({
@@ -62,6 +67,7 @@ export function ForecastLineDialog({
   tone,
   title,
   categories,
+  merchants,
   daysInMonth,
   busy,
   initial,
@@ -73,9 +79,11 @@ export function ForecastLineDialog({
   onSubmitAndContinue,
   onDelete,
   onCreateCategory,
+  onMerchantCreated,
 }: ForecastLineDialogProps) {
   const form = useForm<ForecastLineFormValues>({ defaultValues: initial });
   const isEdit = mode === 'edit';
+  const [merchantCreateOpen, setMerchantCreateOpen] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -94,7 +102,13 @@ export function ForecastLineDialog({
   const categoryId = form.watch('categoryId');
   const flow = form.watch('flow');
   const amount = form.watch('amount');
+  const scheduledDay = form.watch('scheduledDay');
+  const merchantId = form.watch('merchantId');
   const selectedCategory = categories.find((item) => item.id === categoryId) ?? null;
+  const merchantOptions = useMemo(
+    () => buildMerchantSelectOptions(merchants, selectedCategory ?? undefined),
+    [merchants, selectedCategory],
+  );
   const amountIsExpense =
     selectedCategory?.kind === 'expense' ||
     (selectedCategory?.kind === 'both' && flow === 'debit') ||
@@ -221,11 +235,14 @@ export function ForecastLineDialog({
                   key={line.id}
                   className="flex items-center justify-between gap-2 rounded-control-sm border border-border-subtle/80 bg-elevated/60 px-2.5 py-1.5 text-control"
                 >
-                  <span className="inline-flex items-center gap-1.5 text-fg-muted">
+                  <span className="inline-flex min-w-0 items-center gap-1.5 text-fg-muted">
                     <Icon name="event" className="text-[14px]!" />
-                    {line.scheduledDay !== null ? `Jour ${line.scheduledDay}` : 'Flexible'}
+                    <span className="truncate">
+                      {line.scheduledDay !== null ? `Jour ${line.scheduledDay}` : 'Flexible'}
+                      {line.merchantName ? ` · ${line.merchantName}` : ''}
+                    </span>
                   </span>
-                  <span className={cn('font-semibold tabular-nums', amountToneClass)}>
+                  <span className={cn('shrink-0 font-semibold tabular-nums', amountToneClass)}>
                     {formatCents(line.plannedAmountCents)}
                   </span>
                 </li>
@@ -240,7 +257,15 @@ export function ForecastLineDialog({
               label="Catégorie"
               value={categoryId}
               placeholder={hasCategories ? 'Choisir une catégorie' : 'Aucune catégorie'}
-              onChange={(next) => form.setValue('categoryId', next, { shouldDirty: true })}
+              onChange={(next) => {
+                form.setValue('categoryId', next, { shouldDirty: true });
+                if (form.getValues('scheduledDay') !== null) {
+                  const nextCategory = categories.find((item) => item.id === next);
+                  form.setValue('merchantId', favoriteMerchantIdForCategory(nextCategory), {
+                    shouldDirty: true,
+                  });
+                }
+              }}
               options={categoryOptions}
               createOption={
                 onCreateCategory
@@ -269,7 +294,7 @@ export function ForecastLineDialog({
           </FormField>
         ) : null}
 
-        <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_10.5rem] sm:items-stretch">
+        <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_12rem] sm:items-start">
           <FormField label="Montant planifié" htmlFor="forecast-line-amount" className="flex h-full flex-col">
             <div className="relative flex min-h-36 flex-1 items-stretch overflow-hidden rounded-control border border-border bg-page focus-within:border-accent focus-within:shadow-[var(--focus-ring)] dark:bg-elevated sm:min-h-[10.5rem]">
               <TpeAmountInput
@@ -294,15 +319,46 @@ export function ForecastLineDialog({
             </div>
           </FormField>
 
-          <FormField label="Jour (optionnel)" className="flex h-full flex-col">
-            <MonthDayPicker
-              variant="inline"
-              className="flex-1"
-              value={form.watch('scheduledDay')}
-              daysInMonth={daysInMonth}
-              onChange={(scheduledDay) => form.setValue('scheduledDay', scheduledDay, { shouldDirty: true })}
-            />
-          </FormField>
+          <div className="flex flex-col gap-3">
+            <FormField label="Jour (optionnel)" className="flex flex-col">
+              <MonthDayPicker
+                variant="inline"
+                value={scheduledDay}
+                daysInMonth={daysInMonth}
+                onChange={(nextDay) => {
+                  form.setValue('scheduledDay', nextDay, { shouldDirty: true });
+                  if (nextDay === null) {
+                    form.setValue('merchantId', '', { shouldDirty: true });
+                    return;
+                  }
+                  if (!form.getValues('merchantId')) {
+                    form.setValue('merchantId', favoriteMerchantIdForCategory(selectedCategory ?? undefined), {
+                      shouldDirty: true,
+                    });
+                  }
+                }}
+              />
+            </FormField>
+
+            {scheduledDay !== null ? (
+              <FormField label="Enseigne" htmlFor="forecast-line-merchant">
+                <Select
+                  id="forecast-line-merchant"
+                  label="Enseigne"
+                  searchPlaceholder="Rechercher…"
+                  value={merchantId}
+                  onChange={(next) => form.setValue('merchantId', next, { shouldDirty: true })}
+                  options={merchantOptions}
+                  placement={POPOVER_PLACEMENT.rightStart}
+                  createOption={{
+                    label: 'Nouvelle enseigne',
+                    onCreate: () => setMerchantCreateOpen(true),
+                  }}
+                />
+                <input type="hidden" {...form.register('merchantId')} />
+              </FormField>
+            ) : null}
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 pt-2">
@@ -352,6 +408,16 @@ export function ForecastLineDialog({
           </div>
         </div>
       </form>
+
+      <MerchantQuickCreate
+        open={merchantCreateOpen}
+        onClose={() => setMerchantCreateOpen(false)}
+        onCreated={(merchant) => {
+          onMerchantCreated?.(merchant);
+          form.setValue('merchantId', merchant.id, { shouldDirty: true });
+          setMerchantCreateOpen(false);
+        }}
+      />
     </Dialog>
   );
 }
@@ -363,5 +429,6 @@ export function emptyLineForm(tone: BudgetTone): ForecastLineFormValues {
     amount: '',
     flow: defaultFlowForTone(tone),
     scheduledDay: null,
+    merchantId: '',
   };
 }

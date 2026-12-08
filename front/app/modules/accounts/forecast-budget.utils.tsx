@@ -131,6 +131,7 @@ export function forecastLineToInput(line: ForecastLine): ForecastLineInput {
     plannedAmountCents: line.plannedAmountCents,
     flow: line.categoryKind === 'both' ? line.flow : null,
     scheduledDay: line.scheduledDay,
+    merchantId: line.scheduledDay !== null ? line.merchantId : null,
   };
 }
 

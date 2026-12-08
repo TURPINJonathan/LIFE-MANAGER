@@ -12,8 +12,26 @@ interface IPopoverProps {
   placement: PopoverPlacement;
   label: string;
   children: ReactNode;
-  /** Aligne la largeur du panneau sur l’ancre (bottomStart). Défaut : true. */
+  /** Aligne la largeur du panneau sur l’ancre (placements *Start). Défaut : true. */
   matchAnchorWidth?: boolean;
+}
+
+const MIN_POPOVER_SPACE_PX = 12 * 16;
+
+function sidePanelVertical(rect: DOMRect): Pick<CSSProperties, 'top' | 'bottom' | 'maxHeight'> {
+  const spaceDown = window.innerHeight - rect.top - POPOVER_OFFSET;
+  const spaceUp = rect.bottom - POPOVER_OFFSET;
+  // Toujours prendre le sens qui offre le plus de hauteur.
+  if (spaceUp > spaceDown) {
+    return {
+      bottom: window.innerHeight - rect.bottom,
+      maxHeight: Math.max(0, spaceUp),
+    };
+  }
+  return {
+    top: rect.top,
+    maxHeight: Math.max(0, spaceDown),
+  };
 }
 
 function getPanelStyle(anchor: HTMLElement, placement: PopoverPlacement, matchAnchorWidth: boolean): CSSProperties {
@@ -21,25 +39,44 @@ function getPanelStyle(anchor: HTMLElement, placement: PopoverPlacement, matchAn
 
   if (placement === POPOVER_PLACEMENT.rightStart) {
     return {
-      top: rect.top,
+      ...sidePanelVertical(rect),
       left: rect.right + POPOVER_OFFSET,
-      maxHeight: window.innerHeight - rect.top - POPOVER_OFFSET,
     };
   }
 
-  if (placement === POPOVER_PLACEMENT.bottomStart) {
+  if (placement === POPOVER_PLACEMENT.leftStart) {
     return {
-      top: rect.bottom + POPOVER_OFFSET,
-      left: rect.left,
-      ...(matchAnchorWidth ? { width: rect.width } : {}),
-      maxHeight: window.innerHeight - rect.bottom - 2 * POPOVER_OFFSET,
+      ...sidePanelVertical(rect),
+      right: window.innerWidth - rect.left + POPOVER_OFFSET,
+    };
+  }
+
+  const spaceBelow = window.innerHeight - rect.bottom - 2 * POPOVER_OFFSET;
+  const spaceAbove = rect.top - 2 * POPOVER_OFFSET;
+  const preferTop =
+    placement === POPOVER_PLACEMENT.topStart ||
+    placement === POPOVER_PLACEMENT.topEnd ||
+    ((placement === POPOVER_PLACEMENT.bottomStart || placement === POPOVER_PLACEMENT.bottomEnd) &&
+      spaceBelow < MIN_POPOVER_SPACE_PX &&
+      spaceAbove > spaceBelow);
+
+  const alignEnd = placement === POPOVER_PLACEMENT.bottomEnd || placement === POPOVER_PLACEMENT.topEnd;
+  const horizontal = alignEnd
+    ? { right: window.innerWidth - rect.right }
+    : { left: rect.left, ...(matchAnchorWidth ? { width: rect.width } : {}) };
+
+  if (preferTop) {
+    return {
+      bottom: window.innerHeight - rect.top + POPOVER_OFFSET,
+      ...horizontal,
+      maxHeight: Math.max(0, spaceAbove),
     };
   }
 
   return {
     top: rect.bottom + POPOVER_OFFSET,
-    right: window.innerWidth - rect.right,
-    maxHeight: window.innerHeight - rect.bottom - 2 * POPOVER_OFFSET,
+    ...horizontal,
+    maxHeight: Math.max(0, spaceBelow),
   };
 }
 

@@ -835,6 +835,7 @@ export function AccountsPage() {
                           <span className="min-w-0">
                             <span className="block truncate text-control font-medium text-fg-primary">
                               {item.categoryName}
+                              {item.merchantName ? ` · ${item.merchantName}` : ''}
                             </span>
                             <span className="block truncate text-[11px] text-fg-muted">
                               {item.subAccountName} · {item.accountName}

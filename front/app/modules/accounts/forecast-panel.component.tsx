@@ -10,6 +10,7 @@ import {
   duplicateForecast,
   fetchForecast,
   fetchForecastStats,
+  listMerchants,
   updateForecast,
 } from '@services';
 import { useAuthStore } from '@store';
@@ -18,6 +19,7 @@ import type {
   ForecastLineInput,
   ForecastStats,
   ForecastStatsPreviousCategory,
+  Merchant,
   MonthlyForecast,
 } from '@app-types';
 import {
@@ -126,6 +128,7 @@ export function ForecastPanel({
   };
   const [forecast, setForecast] = useState<MonthlyForecast | null>(null);
   const [stats, setStats] = useState<ForecastStats | null>(null);
+  const [merchants, setMerchants] = useState<Merchant[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -148,10 +151,14 @@ export function ForecastPanel({
     setError(null);
     try {
       // Stats d’abord : sync API peut créer le budget + lignes manquantes (0 €).
-      const st = await fetchForecastStats(token, subAccountId, month);
+      const [st, merchantList] = await Promise.all([
+        fetchForecastStats(token, subAccountId, month),
+        listMerchants(token),
+      ]);
       const fc = st.hasForecast ? await fetchForecast(token, subAccountId, month) : null;
       setForecast(fc);
       setStats(st);
+      setMerchants(merchantList);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Chargement impossible.');
     } finally {
@@ -220,11 +227,13 @@ export function ForecastPanel({
       return null;
     }
     const category = categories.find((item) => item.id === values.categoryId);
+    const scheduledDay = values.scheduledDay;
     return {
       categoryId: values.categoryId,
       plannedAmountCents: cents,
       flow: category?.kind === 'both' ? values.flow : null,
-      scheduledDay: values.scheduledDay,
+      scheduledDay,
+      merchantId: scheduledDay !== null && values.merchantId ? values.merchantId : null,
     };
   };
 
@@ -419,6 +428,7 @@ export function ForecastPanel({
         plannedAmountCents: line.plannedAmountCents,
         flow,
         scheduledDay: line.scheduledDay,
+        merchantId: line.scheduledDay !== null ? line.merchantId : null,
       }));
       void persistLines([...existing, ...toAdd]);
       return;
@@ -431,6 +441,7 @@ export function ForecastPanel({
         : orphan.previousPlannedAmountCents > 0
           ? orphan.previousPlannedAmountCents
           : orphan.previousActualAmountCents;
+    const seedDay = single !== undefined ? single.scheduledDay : null;
 
     setLineDialog({
       mode: 'create',
@@ -439,7 +450,8 @@ export function ForecastPanel({
         categoryId: orphan.categoryId,
         amount: centsToInput(seedCents),
         flow,
-        scheduledDay: single !== undefined ? single.scheduledDay : null,
+        scheduledDay: seedDay,
+        merchantId: seedDay !== null ? (single?.merchantId ?? '') : '',
       },
     });
   };
@@ -493,6 +505,7 @@ export function ForecastPanel({
           amount: centsToInput(line.plannedAmountCents),
           flow: line.flow ?? 'debit',
           scheduledDay: line.scheduledDay,
+          merchantId: line.scheduledDay !== null ? (line.merchantId ?? '') : '',
         };
       }
     }
@@ -754,6 +767,7 @@ export function ForecastPanel({
         tone={lineDialogTone}
         title={lineDialogTitle}
         categories={categories}
+        merchants={merchants}
         daysInMonth={displayStats?.meta.daysInMonth}
         busy={busy}
         initial={lineDialogInitial}
@@ -767,6 +781,7 @@ export function ForecastPanel({
         }
         onDelete={lineDialog?.mode === 'edit' ? () => void deleteLineFromDialog() : undefined}
         onCreateCategory={() => setCategoryCreateOpen(true)}
+        onMerchantCreated={(merchant) => setMerchants((prev) => [...prev, merchant])}
       />
 
       {categoryDialogRow ? (

@@ -106,7 +106,10 @@ function DeadlineDetail({ item }: { item: UpcomingDeadline }) {
       </span>
       <span className="min-w-0">
         <span className="flex min-w-0 items-baseline gap-1.5">
-          <span className="truncate font-medium">{item.categoryName}</span>
+          <span className="truncate font-medium">
+            {item.categoryName}
+            {item.merchantName ? ` · ${item.merchantName}` : ''}
+          </span>
         </span>
         <span className="mt-0.5 block text-[11px] text-white/80">
           Planifié{' '}

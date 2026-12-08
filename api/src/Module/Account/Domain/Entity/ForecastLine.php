@@ -6,6 +6,7 @@ namespace App\Module\Account\Domain\Entity;
 
 use App\Module\Account\Repository\ForecastLineRepository;
 use App\Module\Category\Domain\Entity\Category;
+use App\Module\Merchant\Domain\Entity\Merchant;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\Mapping as ORM;
 use Symfony\Bridge\Doctrine\Types\UuidType;
@@ -14,6 +15,7 @@ use Symfony\Component\Uid\Uuid;
 #[ORM\Entity(repositoryClass: ForecastLineRepository::class)]
 #[ORM\Table(name: 'forecast_line')]
 #[ORM\Index(name: 'idx_forecast_line_forecast', columns: ['forecast_id'])]
+#[ORM\Index(name: 'idx_forecast_line_merchant', columns: ['merchant_id'])]
 class ForecastLine
 {
     #[ORM\Id]
@@ -27,6 +29,10 @@ class ForecastLine
     #[ORM\ManyToOne(targetEntity: Category::class)]
     #[ORM\JoinColumn(name: 'category_id', referencedColumnName: 'id', nullable: false, onDelete: 'RESTRICT')]
     private Category $category;
+
+    #[ORM\ManyToOne(targetEntity: Merchant::class)]
+    #[ORM\JoinColumn(name: 'merchant_id', referencedColumnName: 'id', nullable: true, onDelete: 'SET NULL')]
+    private ?Merchant $merchant = null;
 
     /** Absolute planned amount (> 0). Sign derived from category kind (+ flow). */
     #[ORM\Column(type: Types::INTEGER)]
@@ -50,6 +56,7 @@ class ForecastLine
         ?string $flow = null,
         int $position = 0,
         ?int $scheduledDay = null,
+        ?Merchant $merchant = null,
     ) {
         $this->id = Uuid::v7();
         $this->forecast = $forecast;
@@ -58,6 +65,7 @@ class ForecastLine
         $this->flow = $flow;
         $this->position = $position;
         $this->scheduledDay = $scheduledDay;
+        $this->merchant = null !== $scheduledDay ? $merchant : null;
         $forecast->addLine($this);
     }
 
@@ -74,6 +82,16 @@ class ForecastLine
     public function getCategory(): Category
     {
         return $this->category;
+    }
+
+    public function getMerchant(): ?Merchant
+    {
+        return $this->merchant;
+    }
+
+    public function setMerchant(?Merchant $merchant): void
+    {
+        $this->merchant = $merchant;
     }
 
     public function getPlannedAmountCents(): int
@@ -104,6 +122,9 @@ class ForecastLine
     public function setScheduledDay(?int $scheduledDay): void
     {
         $this->scheduledDay = $scheduledDay;
+        if (null === $scheduledDay) {
+            $this->merchant = null;
+        }
     }
 
     public function getPosition(): int

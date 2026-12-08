@@ -73,6 +73,7 @@ final class ForecastFlowTest extends WebTestCase
         self::assertCount(3, $forecast['lines']);
         self::assertSame(3, $forecast['lines'][1]['scheduledDay']);
         self::assertSame(15, $forecast['lines'][2]['scheduledDay']);
+        self::assertNull($forecast['lines'][1]['merchantId']);
 
         $dup = $this->json('POST', '/api/sub-accounts/'.$sub['id'].'/forecasts/duplicate', [
             'sourceYearMonth' => '2026-01',
@@ -111,9 +112,19 @@ final class ForecastFlowTest extends WebTestCase
         self::assertSame(50_000, $stats['timeline'][0]['realisticBalanceCents']);
         self::assertArrayHasKey('budgetBalanceCents', $stats['timeline'][0]);
         self::assertArrayHasKey('realisticBalanceCents', $stats['timeline'][0]);
-        self::assertSame(-25_000, $stats['timeline'][3]['budgetBalanceCents'] - $stats['timeline'][2]['budgetBalanceCents']);
-        // Day 15 planned expense for 2nd line
-        self::assertSame(-15_000, $stats['timeline'][15]['budgetBalanceCents'] - $stats['timeline'][14]['budgetBalanceCents']);
+        // Revenu flexible lissé + dépenses datées : on vérifie les événements planifiés du jour.
+        $plannedDay3 = array_values(array_filter(
+            $stats['timeline'][3]['events'],
+            static fn (array $event): bool => 'planned' === $event['kind'],
+        ));
+        self::assertCount(1, $plannedDay3);
+        self::assertSame(-25_000, $plannedDay3[0]['amountCents']);
+        $plannedDay15 = array_values(array_filter(
+            $stats['timeline'][15]['events'],
+            static fn (array $event): bool => 'planned' === $event['kind'],
+        ));
+        self::assertCount(1, $plannedDay15);
+        self::assertSame(-15_000, $plannedDay15[0]['amountCents']);
 
         $this->client->request('DELETE', '/api/forecasts/'.$dup['id'], server: $this->authHeaders());
         self::assertResponseStatusCodeSame(204);
@@ -168,8 +179,8 @@ final class ForecastFlowTest extends WebTestCase
         self::assertSame($expense['id'], $orphans[0]['categoryId']);
         self::assertSame(
             [
-                ['plannedAmountCents' => 40_000, 'scheduledDay' => 5],
-                ['plannedAmountCents' => 20_000, 'scheduledDay' => 20],
+                ['plannedAmountCents' => 40_000, 'scheduledDay' => 5, 'merchantId' => null],
+                ['plannedAmountCents' => 20_000, 'scheduledDay' => 20, 'merchantId' => null],
             ],
             $orphans[0]['previousLines'],
         );
@@ -184,9 +195,73 @@ final class ForecastFlowTest extends WebTestCase
         }
         self::assertNotNull($incomePrev);
         self::assertSame(
-            [['plannedAmountCents' => 200_000, 'scheduledDay' => null]],
+            [['plannedAmountCents' => 200_000, 'scheduledDay' => null, 'merchantId' => null]],
             $incomePrev['previousLines'],
         );
+    }
+
+    public function testForecastLineMerchantOnlyWhenScheduledDay(): void
+    {
+        $expense = $this->json('POST', '/api/categories', [
+            'name'  => 'Abonnements',
+            'icon'  => 'subscriptions',
+            'color' => '#DC2626',
+            'kind'  => 'expense',
+        ]);
+        $merchant = $this->json('POST', '/api/merchants', [
+            'name'  => 'Netflix',
+            'color' => '#E50914',
+            'icon'  => 'tv',
+        ]);
+        $account = $this->json('POST', '/api/accounts', ['name' => 'Perso']);
+        $sub = $this->json('POST', '/api/accounts/'.$account['id'].'/sub-accounts', [
+            'name'                => 'Courant',
+            'icon'                => 'account_balance',
+            'color'               => '#2563EB',
+            'openingBalanceCents' => 0,
+        ]);
+
+        $forecast = $this->json('POST', '/api/sub-accounts/'.$sub['id'].'/forecasts', [
+            'yearMonth' => '2026-03',
+            'lines'     => [
+                [
+                    'categoryId'         => $expense['id'],
+                    'plannedAmountCents' => 10_000,
+                    'scheduledDay'       => 5,
+                    'merchantId'         => $merchant['id'],
+                ],
+                [
+                    'categoryId'         => $expense['id'],
+                    'plannedAmountCents' => 5_000,
+                    'merchantId'         => $merchant['id'],
+                ],
+            ],
+        ]);
+        self::assertResponseStatusCodeSame(201);
+        self::assertSame($merchant['id'], $forecast['lines'][0]['merchantId']);
+        self::assertSame('Netflix', $forecast['lines'][0]['merchantName']);
+        self::assertNull($forecast['lines'][1]['merchantId']);
+        self::assertNull($forecast['lines'][1]['scheduledDay']);
+
+        $dup = $this->json('POST', '/api/sub-accounts/'.$sub['id'].'/forecasts/duplicate', [
+            'sourceYearMonth' => '2026-03',
+            'targetYearMonth' => '2026-04',
+        ]);
+        self::assertResponseStatusCodeSame(201);
+        self::assertSame($merchant['id'], $dup['lines'][0]['merchantId']);
+        self::assertNull($dup['lines'][1]['merchantId']);
+
+        $stats = $this->json('GET', '/api/sub-accounts/'.$sub['id'].'/forecast-stats?yearMonth=2026-03');
+        self::assertSame($merchant['id'], $stats['categories'][0]['merchantId']);
+        self::assertSame('Netflix', $stats['categories'][0]['merchantName']);
+        $day5 = $stats['timeline'][5];
+        $planned = array_values(array_filter(
+            $day5['events'],
+            static fn (array $event): bool => 'planned' === $event['kind'],
+        ));
+        self::assertCount(1, $planned);
+        self::assertSame($merchant['id'], $planned[0]['merchantId']);
+        self::assertSame('Netflix', $planned[0]['merchantName']);
     }
 
     public function testYearSeriesCalendarAndRolling(): void

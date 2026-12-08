@@ -419,6 +419,7 @@ export type UpcomingDeadline = {
   categoryName: string;
   categoryColor: string;
   categoryIcon: string;
+  merchantName: string | null;
   amountCents: number;
   actualAmountCents: number;
   isExpense: boolean;
@@ -447,6 +448,7 @@ function deadlineFromRow(
     categoryName: row.categoryName,
     categoryColor: row.categoryColor,
     categoryIcon: row.categoryIcon,
+    merchantName: row.merchantName,
     amountCents: row.plannedAmountCents,
     actualAmountCents: row.actualAmountCents,
     isExpense,
@@ -458,7 +460,12 @@ function deadlineFromRow(
 }
 
 function sortDeadlines(items: UpcomingDeadline[]): UpcomingDeadline[] {
-  return items.sort((a, b) => a.day - b.day || a.categoryName.localeCompare(b.categoryName, 'fr'));
+  return items.sort(
+    (a, b) =>
+      a.day - b.day ||
+      a.categoryName.localeCompare(b.categoryName, 'fr') ||
+      (a.merchantName ?? '').localeCompare(b.merchantName ?? '', 'fr'),
+  );
 }
 
 /** Toutes les échéances budget du mois (y compris les jours passés). */
