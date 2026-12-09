@@ -13,3 +13,6 @@ front/.react-router/
 front/coverage/
 front/.env
 front/.env.local
+
+# Scratch / experiments locaux
+tmp/
