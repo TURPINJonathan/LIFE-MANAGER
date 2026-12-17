@@ -73,6 +73,8 @@ export type WorkJob = {
 export type TimeSegmentInput = {
   start: string;
   end: string;
+  /** Défaut : worked. Créneau d’absence possible (cp / recup / ferie). */
+  kind?: WorkDayKind;
 };
 
 /** Index 0 = lundi … 6 = dimanche. */

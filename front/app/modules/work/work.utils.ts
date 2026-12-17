@@ -65,8 +65,8 @@ export function addDaysIso(iso: string, delta: number): string {
 export const DEFAULT_DAY_SHORTCUT = {
   label: 'Journée type',
   segments: [
-    { start: '08:00', end: '12:00' },
-    { start: '13:30', end: '18:00' },
+    { start: '08:00', end: '12:00', kind: 'worked' as const },
+    { start: '13:30', end: '18:00', kind: 'worked' as const },
   ],
   pauseMinutes: 30,
 } as const;

@@ -6,6 +6,8 @@ namespace App\Module\Work\Service;
 
 use App\Module\Work\Domain\Entity\Job;
 use App\Module\Work\Domain\Entity\TimeEntry;
+use App\Module\Work\Domain\Entity\TimeSegment;
+use App\Module\Work\Domain\Enum\WorkDayKind;
 use Dompdf\Dompdf;
 use Dompdf\Options;
 
@@ -78,14 +80,10 @@ final class TimesheetPdfGenerator
             $isHoliday = $this->holidays->isHoliday($day);
             $dateLabel = $this->formatDateLabel($day);
 
-            $morningStart = '';
-            $morningEnd = '';
-            $morningTotal = '';
-            $afternoonStart = '';
-            $afternoonEnd = '';
-            $afternoonTotal = '';
             $pause = '';
             $dayTotal = '';
+            $morningHtml = '';
+            $afternoonHtml = '';
             $hasMorning = false;
             $hasAfternoon = false;
 
@@ -107,19 +105,11 @@ final class TimesheetPdfGenerator
                     }
                     if (isset($segments[0])) {
                         $hasMorning = true;
-                        $morningStart = $segments[0]->getStartTime()->format('H:i');
-                        $morningEnd = $segments[0]->getEndTime()->format('H:i');
-                        $morningTotal = $this->formatMinutes(
-                            $this->calculator->segmentMinutes($segments[0]->getStartTime(), $segments[0]->getEndTime()),
-                        );
+                        $morningHtml = $this->halfDayCells($segments[0]);
                     }
                     if (isset($segments[1])) {
                         $hasAfternoon = true;
-                        $afternoonStart = $segments[1]->getStartTime()->format('H:i');
-                        $afternoonEnd = $segments[1]->getEndTime()->format('H:i');
-                        $afternoonTotal = $this->formatMinutes(
-                            $this->calculator->segmentMinutes($segments[1]->getStartTime(), $segments[1]->getEndTime()),
-                        );
+                        $afternoonHtml = $this->halfDayCells($segments[1]);
                     }
                     $pauseMinutes = $entry->getPauseMinutes();
                     $pause = $pauseMinutes > 0 ? $this->formatMinutes($pauseMinutes) : '';
@@ -162,22 +152,27 @@ final class TimesheetPdfGenerator
                     $this->filledCell('' !== $dayTotal ? $dayTotal : '—', false, true),
                 );
             } else {
+                if ('' === $morningHtml) {
+                    $morningHtml = $this->filledCell('', $amEmpty)
+                        .$this->filledCell('', $amEmpty)
+                        .$this->filledCell('', $amEmpty, true);
+                }
+                if ('' === $afternoonHtml) {
+                    $afternoonHtml = $this->filledCell('', $pmEmpty)
+                        .$this->filledCell('', $pmEmpty)
+                        .$this->filledCell('', $pmEmpty, true);
+                }
                 $rowsHtml .= \sprintf(
                     '<tr class="%s">'
                     .'<td class="%s">%s</td>'
-                    .'%s%s%s'
-                    .'%s%s%s'
+                    .'%s%s'
                     .'%s%s'
                     .'</tr>',
                     implode(' ', $rowClasses),
                     implode(' ', $dateClasses),
                     $this->e($dateLabel),
-                    $this->filledCell($morningStart, $amEmpty),
-                    $this->filledCell($morningEnd, $amEmpty),
-                    $this->filledCell($morningTotal, $amEmpty, true),
-                    $this->filledCell($afternoonStart, $pmEmpty),
-                    $this->filledCell($afternoonEnd, $pmEmpty),
-                    $this->filledCell($afternoonTotal, $pmEmpty, true),
+                    $morningHtml,
+                    $afternoonHtml,
                     $this->filledCell($pause, false, true),
                     $this->filledCell($dayTotal, false, true),
                 );
@@ -253,6 +248,30 @@ final class TimesheetPdfGenerator
         $mins = $minutes % 60;
 
         return \sprintf('%d:%02d', $hours, $mins);
+    }
+
+    /**
+     * Demi-journée PDF : 3 cellules horaires si travaillé,
+     * ou une cellule fusionnée (colspan 3) si absence.
+     */
+    private function halfDayCells(TimeSegment $segment): string
+    {
+        $kind = $segment->getKind();
+        if ($kind->isAbsence()) {
+            $label = $kind->pdfLabel() ?? $kind->shortLabel() ?? $kind->value;
+
+            return \sprintf('<td class="special" colspan="3">%s</td>', $this->e($label));
+        }
+
+        $start = $segment->getStartTime()->format('H:i');
+        $end = $segment->getEndTime()->format('H:i');
+        $total = $this->formatMinutes(
+            $this->calculator->segmentMinutes($segment->getStartTime(), $segment->getEndTime()),
+        );
+
+        return $this->filledCell($start, false)
+            .$this->filledCell($end, false)
+            .$this->filledCell($total, false, true);
     }
 
     public function formatDateLabel(\DateTimeImmutable $date): string

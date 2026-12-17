@@ -173,7 +173,7 @@ export function WorkMonthCalendar({
                 >
                   {plannedKind
                     ? planned > 0
-                      ? `${plannedKind} ${formatMinutes(planned)}`
+                      ? `${formatMinutes(planned)} · ${plannedKind}`
                       : plannedKind
                     : planned > 0
                       ? formatMinutes(planned)
@@ -191,7 +191,7 @@ export function WorkMonthCalendar({
                 >
                   {actualKind
                     ? actual > 0
-                      ? `${actualKind} ${formatMinutes(actual)}`
+                      ? `${formatMinutes(actual)} · ${actualKind}`
                       : actualKind
                     : actual > 0
                       ? formatMinutes(actual)

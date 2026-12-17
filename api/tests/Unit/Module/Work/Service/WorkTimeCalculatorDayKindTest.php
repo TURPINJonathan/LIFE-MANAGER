@@ -193,4 +193,75 @@ final class WorkTimeCalculatorDayKindTest extends TestCase
         self::assertSame(0, $summary['overtimeMinutes']);
         self::assertGreaterThan(0, $summary['estimatedGrossCents']);
     }
+
+    public function testMixedWorkAndCpCreditsUpToTypicalDay(): void
+    {
+        $entry = new TimeEntry($this->job, new \DateTimeImmutable('2026-11-10'));
+        $entry->setDayKind(WorkDayKind::Worked);
+        $entry->addSegment(new TimeSegment(
+            $entry,
+            new \DateTimeImmutable('1970-01-01 09:00:00'),
+            new \DateTimeImmutable('1970-01-01 12:00:00'),
+            0,
+            WorkDayKind::Worked,
+        ));
+        $entry->addSegment(new TimeSegment(
+            $entry,
+            new \DateTimeImmutable('1970-01-01 14:00:00'),
+            new \DateTimeImmutable('1970-01-01 17:00:00'),
+            1,
+            WorkDayKind::Cp,
+        ));
+
+        self::assertSame(180, $this->calculator->workedMinutes($entry));
+        self::assertSame(420, $this->calculator->creditedWorkedMinutes($entry));
+        self::assertSame(WorkDayKind::Cp, $this->calculator->displayDayKind($entry));
+        self::assertFalse($this->calculator->isClockAbsence(WorkDayKind::Worked, 2));
+    }
+
+    public function testMixedWorkAboveTypicalKeepsClockCredit(): void
+    {
+        $entry = new TimeEntry($this->job, new \DateTimeImmutable('2026-11-10'));
+        $entry->setDayKind(WorkDayKind::Worked);
+        $entry->addSegment(new TimeSegment(
+            $entry,
+            new \DateTimeImmutable('1970-01-01 08:00:00'),
+            new \DateTimeImmutable('1970-01-01 13:00:00'),
+            0,
+            WorkDayKind::Worked,
+        ));
+        $entry->addSegment(new TimeSegment(
+            $entry,
+            new \DateTimeImmutable('1970-01-01 14:00:00'),
+            new \DateTimeImmutable('1970-01-01 18:00:00'),
+            1,
+            WorkDayKind::Worked,
+        ));
+        $entry->addSegment(new TimeSegment(
+            $entry,
+            new \DateTimeImmutable('1970-01-01 18:00:00'),
+            new \DateTimeImmutable('1970-01-01 19:00:00'),
+            2,
+            WorkDayKind::Recup,
+        ));
+        // 5h + 4h = 9h worked, typical 7h → credit = 9h
+        self::assertSame(540, $this->calculator->workedMinutes($entry));
+        self::assertSame(540, $this->calculator->creditedWorkedMinutes($entry));
+    }
+
+    public function testPureWorkedSegmentsIgnoreAbsenceCredit(): void
+    {
+        $entry = new TimeEntry($this->job, new \DateTimeImmutable('2026-11-10'));
+        $entry->addSegment(new TimeSegment(
+            $entry,
+            new \DateTimeImmutable('1970-01-01 09:00:00'),
+            new \DateTimeImmutable('1970-01-01 12:00:00'),
+            0,
+            WorkDayKind::Worked,
+        ));
+
+        self::assertSame(180, $this->calculator->workedMinutes($entry));
+        self::assertSame(180, $this->calculator->creditedWorkedMinutes($entry));
+        self::assertSame(WorkDayKind::Worked, $this->calculator->displayDayKind($entry));
+    }
 }

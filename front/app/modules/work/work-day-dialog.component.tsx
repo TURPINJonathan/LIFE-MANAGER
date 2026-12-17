@@ -48,13 +48,22 @@ type WorkDayDialogProps = {
   onDelete: (lane: 'planned' | 'actual') => void;
 };
 
-function emptySegment(): TimeSegmentInput {
-  return { start: '08:00', end: '12:00' };
+function emptySegment(kind: WorkDayKind = 'worked'): TimeSegmentInput {
+  return { start: '08:00', end: '12:00', kind };
+}
+
+function segmentKind(segment: TimeSegmentInput): WorkDayKind {
+  return segment.kind ?? 'worked';
+}
+
+function hasAbsenceSegments(segments: TimeSegmentInput[]): boolean {
+  return segments.some((seg) => segmentKind(seg) !== 'worked');
 }
 
 function segmentSpanMinutes(segments: TimeSegmentInput[], pauseMinutes: number): number {
   let gross = 0;
   for (const seg of segments) {
+    if (segmentKind(seg) !== 'worked') continue;
     const [sh, sm] = seg.start.split(':').map(Number);
     const [eh, em] = seg.end.split(':').map(Number);
     const start = sh * 60 + sm;
@@ -152,7 +161,7 @@ function applyDayKind(draft: DayLaneDraft, dayKind: WorkDayKind): DayLaneDraft {
       ...draft,
       dayKind,
       durationMinutes: null,
-      segments: [emptySegment(), { start: '13:30', end: '18:00' }],
+      segments: [emptySegment('worked'), { start: '13:30', end: '18:00', kind: 'worked' }],
       pauseMinutes: draft.pauseMinutes || 30,
     };
   }
@@ -210,6 +219,15 @@ function LaneEditor({
 }) {
   const blocked = clearsSegments(draft.dayKind);
   const segments = draft.segments.length > 0 ? draft.segments : blocked ? [] : [emptySegment()];
+  const mixed = !blocked && hasAbsenceSegments(segments);
+
+  const setSegment = (index: number, patch: Partial<TimeSegmentInput>) => {
+    onChange({
+      ...draft,
+      dayKind: draft.dayKind === 'ferie' ? 'ferie' : 'worked',
+      segments: segments.map((s, i) => (i === index ? { ...s, ...patch } : s)),
+    });
+  };
 
   return (
     <div className="flex flex-col gap-3">
@@ -272,7 +290,11 @@ function LaneEditor({
                     onChange({
                       ...draft,
                       dayKind: draft.dayKind === 'ferie' ? 'ferie' : 'worked',
-                      segments: shortcut.segments.map((s) => ({ ...s })),
+                      segments: shortcut.segments.map((s) => ({
+                        start: s.start,
+                        end: s.end,
+                        kind: (s.kind ?? 'worked') as WorkDayKind,
+                      })),
                       pauseMinutes: shortcut.pauseMinutes,
                     })
                   }
@@ -289,52 +311,65 @@ function LaneEditor({
             {segments.length === 0 ? (
               <p className="text-control text-fg-muted">Aucun créneau — journée fériée non travaillée.</p>
             ) : (
-              segments.map((segment, index) => (
-                <div key={index} className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto_1fr_auto] sm:items-end">
-                  <FormField label={index === 0 ? 'Début' : undefined} htmlFor={`${idPrefix}-start-${index}`}>
-                    <input
-                      id={`${idPrefix}-start-${index}`}
-                      type="time"
-                      className={FIELD_CONTROL_CLASSES}
-                      value={segment.start}
-                      onChange={(e) =>
+              segments.map((segment, index) => {
+                const kind = segmentKind(segment);
+                return (
+                  <div
+                    key={index}
+                    className="grid grid-cols-1 gap-2 sm:grid-cols-[6.75rem_1fr_auto_1fr_auto] sm:items-end"
+                  >
+                    <FormField
+                      label={index === 0 ? 'Type' : undefined}
+                      htmlFor={`${idPrefix}-kind-seg-${index}`}
+                    >
+                      <select
+                        id={`${idPrefix}-kind-seg-${index}`}
+                        className={FIELD_CONTROL_CLASSES}
+                        value={kind}
+                        onChange={(e) => setSegment(index, { kind: e.target.value as WorkDayKind })}
+                      >
+                        {DAY_KIND_OPTIONS.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    </FormField>
+                    <FormField label={index === 0 ? 'Début' : undefined} htmlFor={`${idPrefix}-start-${index}`}>
+                      <input
+                        id={`${idPrefix}-start-${index}`}
+                        type="time"
+                        className={FIELD_CONTROL_CLASSES}
+                        value={segment.start}
+                        onChange={(e) => setSegment(index, { start: e.target.value })}
+                      />
+                    </FormField>
+                    <span className="hidden text-fg-muted sm:mb-2.5 sm:inline">→</span>
+                    <FormField label={index === 0 ? 'Fin' : undefined} htmlFor={`${idPrefix}-end-${index}`}>
+                      <input
+                        id={`${idPrefix}-end-${index}`}
+                        type="time"
+                        className={FIELD_CONTROL_CLASSES}
+                        value={segment.end}
+                        onChange={(e) => setSegment(index, { end: e.target.value })}
+                      />
+                    </FormField>
+                    <IconButton
+                      variant={ICON_BUTTON_VARIANT.ghost}
+                      icon="close"
+                      aria-label="Retirer le créneau"
+                      className="justify-self-end sm:mb-0.5 sm:justify-self-auto"
+                      disabled={segments.length <= 1 && draft.dayKind !== 'ferie'}
+                      onClick={() =>
                         onChange({
                           ...draft,
-                          segments: segments.map((s, i) => (i === index ? { ...s, start: e.target.value } : s)),
+                          segments: segments.filter((_, i) => i !== index),
                         })
                       }
                     />
-                  </FormField>
-                  <span className="hidden text-fg-muted sm:mb-2.5 sm:inline">→</span>
-                  <FormField label={index === 0 ? 'Fin' : undefined} htmlFor={`${idPrefix}-end-${index}`}>
-                    <input
-                      id={`${idPrefix}-end-${index}`}
-                      type="time"
-                      className={FIELD_CONTROL_CLASSES}
-                      value={segment.end}
-                      onChange={(e) =>
-                        onChange({
-                          ...draft,
-                          segments: segments.map((s, i) => (i === index ? { ...s, end: e.target.value } : s)),
-                        })
-                      }
-                    />
-                  </FormField>
-                  <IconButton
-                    variant={ICON_BUTTON_VARIANT.ghost}
-                    icon="close"
-                    aria-label="Retirer le créneau"
-                    className="justify-self-end sm:mb-0.5 sm:justify-self-auto"
-                    disabled={segments.length <= 1 && draft.dayKind !== 'ferie'}
-                    onClick={() =>
-                      onChange({
-                        ...draft,
-                        segments: segments.filter((_, i) => i !== index),
-                      })
-                    }
-                  />
-                </div>
-              ))
+                  </div>
+                );
+              })
             )}
             <Button
               type="button"
@@ -344,7 +379,8 @@ function LaneEditor({
               onClick={() =>
                 onChange({
                   ...draft,
-                  segments: [...segments, emptySegment()],
+                  dayKind: draft.dayKind === 'ferie' ? 'ferie' : 'worked',
+                  segments: [...segments, emptySegment('worked')],
                 })
               }
             >
@@ -374,14 +410,14 @@ function LaneEditor({
               />
             </FormField>
           </div>
+
+          {mixed ? (
+            <p className="text-[11px] text-fg-muted">
+              Absence partielle — l’estimation comble jusqu’à la journée type.
+            </p>
+          ) : null}
         </>
       )}
-
-      {!blocked ? (
-        <p className="text-control tabular-nums text-fg-secondary">
-          Total : <strong className="text-fg-primary">{formatMinutes(laneMinutes(draft))}</strong>
-        </p>
-      ) : null}
     </div>
   );
 }

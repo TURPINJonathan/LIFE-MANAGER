@@ -121,7 +121,11 @@ function laneFromEntry(entry: TimeEntry | null): DayLaneDraft {
   if (!entry) return emptyLane();
   return {
     dayKind: entry.dayKind ?? 'worked',
-    segments: entry.segments.map((s) => ({ start: s.start, end: s.end })),
+    segments: entry.segments.map((s) => ({
+      start: s.start,
+      end: s.end,
+      kind: s.kind ?? 'worked',
+    })),
     pauseMinutes: entry.pauseMinutes,
     durationMinutes:
       entry.dayKind === 'recup'
@@ -136,7 +140,11 @@ function laneFromPlan(entry: WorkPlanEntry | null): DayLaneDraft {
   if (!entry) return emptyLane();
   return {
     dayKind: entry.dayKind ?? 'worked',
-    segments: entry.segments.map((s) => ({ start: s.start, end: s.end })),
+    segments: entry.segments.map((s) => ({
+      start: s.start,
+      end: s.end,
+      kind: s.kind ?? 'worked',
+    })),
     pauseMinutes: entry.pauseMinutes,
     durationMinutes:
       entry.dayKind === 'recup'

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Module\Work\Domain\Entity;
 
+use App\Module\Work\Domain\Enum\WorkDayKind;
 use App\Module\Work\Repository\WorkPlanSegmentRepository;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\Mapping as ORM;
@@ -32,17 +33,22 @@ class WorkPlanSegment
     #[ORM\Column(type: Types::INTEGER)]
     private int $position;
 
+    #[ORM\Column(length: 16, enumType: WorkDayKind::class)]
+    private WorkDayKind $kind;
+
     public function __construct(
         WorkPlanEntry $planEntry,
         \DateTimeImmutable $startTime,
         \DateTimeImmutable $endTime,
         int $position = 0,
+        WorkDayKind $kind = WorkDayKind::Worked,
     ) {
         $this->id = Uuid::v7();
         $this->planEntry = $planEntry;
         $this->startTime = $startTime;
         $this->endTime = $endTime;
         $this->position = $position;
+        $this->kind = $kind;
     }
 
     public function getId(): Uuid
@@ -68,5 +74,10 @@ class WorkPlanSegment
     public function getPosition(): int
     {
         return $this->position;
+    }
+
+    public function getKind(): WorkDayKind
+    {
+        return $this->kind;
     }
 }

@@ -117,4 +117,43 @@ final class TimesheetPdfGeneratorTest extends TestCase
                 ->isClockAbsence(WorkDayKind::Cp, 0),
         );
     }
+
+    public function testGenerateProducesPdfWithMixedDay(): void
+    {
+        $user = new User('worker@example.test', 'hash', 'Jean', 'Dupont', [UserRole::User]);
+        $worker = new Worker($user, 'Jean', 'Dupont');
+        $job = new Job(
+            $worker,
+            'Vendeur',
+            'Boutique',
+            new \DateTimeImmutable('2026-01-01'),
+            1200,
+        );
+
+        $entry = new TimeEntry($job, new \DateTimeImmutable('2026-09-03'));
+        $entry->setDayKind(WorkDayKind::Worked);
+        $entry->addSegment(new TimeSegment(
+            $entry,
+            new \DateTimeImmutable('1970-01-01 09:00:00'),
+            new \DateTimeImmutable('1970-01-01 12:00:00'),
+            0,
+            WorkDayKind::Worked,
+        ));
+        $entry->addSegment(new TimeSegment(
+            $entry,
+            new \DateTimeImmutable('1970-01-01 14:00:00'),
+            new \DateTimeImmutable('1970-01-01 17:00:00'),
+            1,
+            WorkDayKind::Cp,
+        ));
+
+        $result = $this->generator->generate($job, '2026-09', [$entry]);
+
+        self::assertStringStartsWith('%PDF', $result['binary']);
+        self::assertFalse(
+            (new WorkTimeCalculator($this->createMock(IGrossToNetEstimator::class)))
+                ->isClockAbsence(WorkDayKind::Worked, 2),
+        );
+        self::assertSame('🏖 CP', WorkDayKind::Cp->pdfLabel());
+    }
 }

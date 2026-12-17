@@ -133,10 +133,16 @@ final class TimeTrackingManager
             $entry->setPauseMinutes((int) $data['pauseMinutes']);
         }
         if ($entry->getDayKind()->clearsSegments()) {
-            $entry->clearSegments();
-            $entry->setPauseMinutes(0);
-            if (!$entry->getDayKind()->allowsDurationMinutes()) {
-                $entry->setWorkedMinutesOverride(null);
+            $segmentPayload = isset($data['segments']) && \is_array($data['segments'])
+                ? array_values($data['segments'])
+                : null;
+            // Journée entière : pas de créneaux (payload absent ou vide).
+            if (null === $segmentPayload || [] === $segmentPayload) {
+                $entry->clearSegments();
+                $entry->setPauseMinutes(0);
+                if (!$entry->getDayKind()->allowsDurationMinutes()) {
+                    $entry->setWorkedMinutesOverride(null);
+                }
             }
         }
         $this->entries->save($entry);
@@ -186,14 +192,14 @@ final class TimeTrackingManager
             $key = $entry->getWorkDate()->format('Y-m-d');
             if (isset($byDayMap[$key])) {
                 $byDayMap[$key]['plannedMinutes'] = $this->calculator->plannedMinutes($entry);
-                $byDayMap[$key]['plannedDayKind'] = $entry->getDayKind()->value;
+                $byDayMap[$key]['plannedDayKind'] = $this->calculator->displayDayKind($entry)->value;
             }
         }
         foreach ($entries as $entry) {
             $key = $entry->getWorkDate()->format('Y-m-d');
             if (isset($byDayMap[$key])) {
                 $byDayMap[$key]['actualMinutes'] = $this->calculator->workedMinutes($entry);
-                $byDayMap[$key]['actualDayKind'] = $entry->getDayKind()->value;
+                $byDayMap[$key]['actualDayKind'] = $this->calculator->displayDayKind($entry)->value;
             }
         }
 
@@ -436,6 +442,7 @@ final class TimeTrackingManager
                 'start'    => $segment->getStartTime()->format('H:i'),
                 'end'      => $segment->getEndTime()->format('H:i'),
                 'position' => $segment->getPosition(),
+                'kind'     => $segment->getKind()->value,
             ];
         }
 
@@ -461,7 +468,10 @@ final class TimeTrackingManager
     private function applyTimeSegments(TimeEntry $entry, WorkDayKind $dayKind, array $rawSegments, int $pauseMinutes): void
     {
         $entry->clearSegments();
-        if ($dayKind->clearsSegments()) {
+        $list = array_values($rawSegments);
+
+        // Journée entière CP / récup (sans créneaux).
+        if ($dayKind->clearsSegments() && [] === $list) {
             $entry->setPauseMinutes(0);
             if (!$dayKind->allowsDurationMinutes()) {
                 $entry->setWorkedMinutesOverride(null);
@@ -470,7 +480,13 @@ final class TimeTrackingManager
             return;
         }
 
-        $list = array_values($rawSegments);
+        // Créneaux fournis avec dayKind CP/récup → journée mixte.
+        if ($dayKind->clearsSegments()) {
+            $entry->setDayKind(WorkDayKind::Worked);
+            $entry->setWorkedMinutesOverride(null);
+            $dayKind = WorkDayKind::Worked;
+        }
+
         if ([] === $list) {
             if (WorkDayKind::Ferie !== $dayKind) {
                 throw new InvalidWorkException('Au moins un créneau est requis.');
@@ -480,6 +496,7 @@ final class TimeTrackingManager
             return;
         }
 
+        $entry->setWorkedMinutesOverride(null);
         $segments = $this->schedule->normalizeSegments($list);
         foreach ($segments as $i => $seg) {
             $entry->addSegment(new TimeSegment(
@@ -487,6 +504,7 @@ final class TimeTrackingManager
                 $this->schedule->parseTime($seg['start'], 'start'),
                 $this->schedule->parseTime($seg['end'], 'end'),
                 $i,
+                WorkDayKind::from($seg['kind']),
             ));
         }
         $entry->setPauseMinutes(max(0, $pauseMinutes));

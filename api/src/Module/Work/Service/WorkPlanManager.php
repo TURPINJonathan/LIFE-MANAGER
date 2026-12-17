@@ -120,10 +120,15 @@ final class WorkPlanManager
             $entry->setPauseMinutes((int) $data['pauseMinutes']);
         }
         if ($entry->getDayKind()->clearsSegments()) {
-            $entry->clearSegments();
-            $entry->setPauseMinutes(0);
-            if (!$entry->getDayKind()->allowsDurationMinutes()) {
-                $entry->setPlannedMinutesOverride(null);
+            $segmentPayload = isset($data['segments']) && \is_array($data['segments'])
+                ? array_values($data['segments'])
+                : null;
+            if (null === $segmentPayload || [] === $segmentPayload) {
+                $entry->clearSegments();
+                $entry->setPauseMinutes(0);
+                if (!$entry->getDayKind()->allowsDurationMinutes()) {
+                    $entry->setPlannedMinutesOverride(null);
+                }
             }
         }
         $this->plans->save($entry);
@@ -242,7 +247,9 @@ final class WorkPlanManager
     private function applyPlanSegments(WorkPlanEntry $entry, WorkDayKind $dayKind, array $rawSegments, int $pauseMinutes): void
     {
         $entry->clearSegments();
-        if ($dayKind->clearsSegments()) {
+        $list = array_values($rawSegments);
+
+        if ($dayKind->clearsSegments() && [] === $list) {
             $entry->setPauseMinutes(0);
             if (!$dayKind->allowsDurationMinutes()) {
                 $entry->setPlannedMinutesOverride(null);
@@ -250,9 +257,15 @@ final class WorkPlanManager
 
             return;
         }
+
+        if ($dayKind->clearsSegments()) {
+            $entry->setDayKind(WorkDayKind::Worked);
+            $entry->setPlannedMinutesOverride(null);
+            $dayKind = WorkDayKind::Worked;
+        }
+
         $entry->setPlannedMinutesOverride(null);
 
-        $list = array_values($rawSegments);
         if ([] === $list) {
             if (WorkDayKind::Ferie !== $dayKind) {
                 throw new InvalidWorkException('Au moins un créneau est requis.');
@@ -269,13 +282,14 @@ final class WorkPlanManager
                 $this->schedule->parseTime($seg['start'], 'start'),
                 $this->schedule->parseTime($seg['end'], 'end'),
                 $i,
+                WorkDayKind::from($seg['kind']),
             ));
         }
         $entry->setPauseMinutes(max(0, $pauseMinutes));
     }
 
     /**
-     * @param list<array{start: string, end: string}> $segments
+     * @param list<array{start: string, end: string, kind?: string}> $segments
      */
     private function replaceSegments(WorkPlanEntry $entry, array $segments): void
     {
@@ -309,6 +323,7 @@ final class WorkPlanManager
                 'start'    => $segment->getStartTime()->format('H:i'),
                 'end'      => $segment->getEndTime()->format('H:i'),
                 'position' => $segment->getPosition(),
+                'kind'     => $segment->getKind()->value,
             ];
         }
 

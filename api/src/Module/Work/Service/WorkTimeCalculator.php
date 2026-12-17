@@ -65,14 +65,17 @@ final class WorkTimeCalculator
         return max(0, $gross - $pause);
     }
 
-    /** Ligne PDF fusionnée (CP / récup / férié sans créneaux). */
+    /** Ligne PDF fusionnée : journée entière CP / récup / férié (sans créneaux). */
     public function isClockAbsence(WorkDayKind $kind, int $segmentCount): bool
     {
+        if ($segmentCount > 0) {
+            return false;
+        }
         if ($kind->isSpecialDayRow()) {
             return true;
         }
 
-        return WorkDayKind::Ferie === $kind && 0 === $segmentCount;
+        return WorkDayKind::Ferie === $kind;
     }
 
     public function segmentMinutes(\DateTimeImmutable $start, \DateTimeImmutable $end): int
@@ -97,72 +100,142 @@ final class WorkTimeCalculator
 
         $gross = 0;
         foreach ($segments as $segment) {
+            if (WorkDayKind::Worked !== $segment->getKind()) {
+                continue;
+            }
             $gross += $this->segmentMinutes($segment->getStartTime(), $segment->getEndTime());
         }
 
         return max(0, $gross - $pauseMinutes);
     }
 
+    /**
+     * @param iterable<\App\Module\Work\Domain\Entity\TimeSegment|\App\Module\Work\Domain\Entity\WorkPlanSegment> $segments
+     */
+    public function hasAbsenceSegments(iterable $segments): bool
+    {
+        foreach ($segments as $segment) {
+            if ($segment->getKind()->isAbsence()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Kind affiché (badge) : journée entière, sinon premier créneau d’absence. */
+    public function displayDayKind(TimeEntry|WorkPlanEntry $entry): WorkDayKind
+    {
+        $kind = $entry->getDayKind();
+        if (WorkDayKind::Worked !== $kind) {
+            return $kind;
+        }
+        foreach ($entry->getSegments() as $segment) {
+            if ($segment->getKind()->isAbsence()) {
+                return $segment->getKind();
+            }
+        }
+
+        return WorkDayKind::Worked;
+    }
+
     public function workedMinutes(TimeEntry $entry): int
     {
         $kind = $entry->getDayKind();
-        if (WorkDayKind::Cp === $kind) {
+        $segmentCount = $entry->getSegments()->count();
+
+        if (WorkDayKind::Cp === $kind && 0 === $segmentCount) {
             return 0;
         }
-        if (WorkDayKind::Recup === $kind) {
+        if (WorkDayKind::Recup === $kind && 0 === $segmentCount) {
             return max(0, $entry->getWorkedMinutesOverride() ?? 0);
         }
-        if (WorkDayKind::Ferie === $kind && 0 === $entry->getSegments()->count()) {
+        if (WorkDayKind::Ferie === $kind && 0 === $segmentCount) {
             return 0;
         }
 
         return $this->minutesFromSegments(
             $entry->getSegments(),
             $entry->getPauseMinutes(),
-            $entry->getWorkedMinutesOverride(),
+            0 === $segmentCount ? $entry->getWorkedMinutesOverride() : null,
         );
     }
 
     public function plannedMinutes(WorkPlanEntry $entry): int
     {
         $kind = $entry->getDayKind();
-        if (WorkDayKind::Cp === $kind) {
+        $segmentCount = $entry->getSegments()->count();
+
+        if (WorkDayKind::Cp === $kind && 0 === $segmentCount) {
             return 0;
         }
-        if (WorkDayKind::Recup === $kind) {
+        if (WorkDayKind::Recup === $kind && 0 === $segmentCount) {
             return max(0, $entry->getPlannedMinutesOverride() ?? 0);
         }
-        if (WorkDayKind::Ferie === $kind && 0 === $entry->getSegments()->count()) {
+        if (WorkDayKind::Ferie === $kind && 0 === $segmentCount) {
             return 0;
         }
 
         return $this->minutesFromSegments($entry->getSegments(), $entry->getPauseMinutes());
     }
 
+    /**
+     * Règle B : absence (journée entière ou créneau non travaillé)
+     * → crédit = max(pointeuse, journée type).
+     * Exception : récup journée entière avec durée override → crédit = override.
+     */
     public function creditedWorkedMinutes(TimeEntry $entry): int
     {
         $worked = $this->workedMinutes($entry);
-        if ($worked > 0) {
+        $segmentCount = $entry->getSegments()->count();
+
+        if (
+            WorkDayKind::Recup === $entry->getDayKind()
+            && 0 === $segmentCount
+            && null !== $entry->getWorkedMinutesOverride()
+            && $entry->getWorkedMinutesOverride() > 0
+        ) {
             return $worked;
         }
-        if ($this->isClockAbsence($entry->getDayKind(), $entry->getSegments()->count())) {
-            return $this->typicalDayMinutes($entry->getJob(), $entry->getWorkDate());
+
+        if ($this->entryHasAbsenceCredit($entry->getDayKind(), $segmentCount, $entry->getSegments())) {
+            return max($worked, $this->typicalDayMinutes($entry->getJob(), $entry->getWorkDate()));
         }
 
-        return 0;
+        return $worked;
     }
 
     public function creditedPlannedMinutes(WorkPlanEntry $entry): int
     {
         $planned = $this->plannedMinutes($entry);
-        if ($planned > 0) {
+        $segmentCount = $entry->getSegments()->count();
+
+        if (
+            WorkDayKind::Recup === $entry->getDayKind()
+            && 0 === $segmentCount
+            && null !== $entry->getPlannedMinutesOverride()
+            && $entry->getPlannedMinutesOverride() > 0
+        ) {
             return $planned;
         }
-        if ($this->isClockAbsence($entry->getDayKind(), $entry->getSegments()->count())) {
-            return $this->typicalDayMinutes($entry->getJob(), $entry->getWorkDate());
+
+        if ($this->entryHasAbsenceCredit($entry->getDayKind(), $segmentCount, $entry->getSegments())) {
+            return max($planned, $this->typicalDayMinutes($entry->getJob(), $entry->getWorkDate()));
         }
 
-        return 0;
+        return $planned;
+    }
+
+    /**
+     * @param iterable<\App\Module\Work\Domain\Entity\TimeSegment|\App\Module\Work\Domain\Entity\WorkPlanSegment> $segments
+     */
+    private function entryHasAbsenceCredit(WorkDayKind $dayKind, int $segmentCount, iterable $segments): bool
+    {
+        if ($this->isClockAbsence($dayKind, $segmentCount)) {
+            return true;
+        }
+
+        return $this->hasAbsenceSegments($segments);
     }
 
     /**

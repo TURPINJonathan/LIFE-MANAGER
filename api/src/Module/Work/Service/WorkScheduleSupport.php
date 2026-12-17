@@ -28,7 +28,7 @@ final class WorkScheduleSupport
     /**
      * @param list<mixed> $raw
      *
-     * @return list<array{start: string, end: string}>
+     * @return list<array{start: string, end: string, kind: string}>
      */
     public function normalizeSegments(array $raw): array
     {
@@ -41,6 +41,7 @@ final class WorkScheduleSupport
             if (!\is_array($item) || !isset($item['start'], $item['end']) || !\is_string($item['start']) || !\is_string($item['end'])) {
                 throw new InvalidWorkException('Chaque créneau doit avoir start et end (HH:MM).');
             }
+            $kind = $this->parseDayKind($item['kind'] ?? 'worked');
             $start = $this->parseTime($item['start'], 'start');
             $end = $this->parseTime($item['end'], 'end');
             $startMin = ((int) $start->format('H')) * 60 + (int) $start->format('i');
@@ -54,6 +55,7 @@ final class WorkScheduleSupport
             $segments[] = [
                 'start'     => $start->format('H:i'),
                 'end'       => $end->format('H:i'),
+                'kind'      => $kind->value,
                 '_startMin' => $startMin,
                 '_endMin'   => $endMin,
             ];
@@ -68,7 +70,11 @@ final class WorkScheduleSupport
                 throw new InvalidWorkException('Les créneaux ne doivent pas se chevaucher.');
             }
             $prevEnd = $seg['_endMin'];
-            $normalized[] = ['start' => $seg['start'], 'end' => $seg['end']];
+            $normalized[] = [
+                'start' => $seg['start'],
+                'end'   => $seg['end'],
+                'kind'  => $seg['kind'],
+            ];
         }
 
         return $normalized;
@@ -102,7 +108,7 @@ final class WorkScheduleSupport
     }
 
     /**
-     * @return list<array{enabled: bool, segments: list<array{start: string, end: string}>, pauseMinutes: int}>
+     * @return list<array{enabled: bool, segments: list<array{start: string, end: string, kind?: string}>, pauseMinutes: int}>
      */
     public function normalizeWeekTemplate(mixed $raw): array
     {
@@ -128,9 +134,14 @@ final class WorkScheduleSupport
             }
             /** @var list<mixed> $segRaw */
             $segRaw = array_values($item['segments']);
+            // Semaine type = horaires travaillés uniquement (kind omis côté stockage).
+            $normalized = [];
+            foreach ($this->normalizeSegments($segRaw) as $seg) {
+                $normalized[] = ['start' => $seg['start'], 'end' => $seg['end']];
+            }
             $days[] = [
                 'enabled'      => true,
-                'segments'     => $this->normalizeSegments($segRaw),
+                'segments'     => $normalized,
                 'pauseMinutes' => $pause,
             ];
         }
@@ -141,7 +152,7 @@ final class WorkScheduleSupport
     /**
      * Bit 0 = lundi … bit 6 = dimanche.
      *
-     * @param list<array{enabled: bool, segments: list<array{start: string, end: string}>, pauseMinutes: int}> $template
+     * @param list<array{enabled: bool, segments: list<array{start: string, end: string, kind?: string}>, pauseMinutes: int}> $template
      */
     public function maskFromWeekTemplate(array $template): int
     {
